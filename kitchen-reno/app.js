@@ -1000,11 +1000,17 @@ function renderContextPanel() {
           </div>
           <div class="field">
             <label>Width: <strong id="inspFxWVal">${formatLength(curW, state.scaleM, state.unitMode)}</strong></label>
-            <input type="range" id="inspFxW" min="6" max="84" step="1" value="${curW}" />
+            <div class="row">
+              <input type="range" id="inspFxW" min="2" max="${Math.max(200, curW + 40)}" step="1" value="${curW}" style="flex:1;" />
+              <input type="number" id="inspFxWNum" min="2" step="1" value="${curW}" title="Width in 5cm units (no max limit)" style="width:58px;" />
+            </div>
           </div>
           <div class="field">
             <label>Depth: <strong id="inspFxHVal">${formatLength(curH, state.scaleM, state.unitMode)}</strong></label>
-            <input type="range" id="inspFxH" min="6" max="44" step="1" value="${curH}" />
+            <div class="row">
+              <input type="range" id="inspFxH" min="2" max="${Math.max(120, curH + 40)}" step="1" value="${curH}" style="flex:1;" />
+              <input type="number" id="inspFxHNum" min="2" step="1" value="${curH}" title="Depth in 5cm units (no max limit)" style="width:58px;" />
+            </div>
           </div>
           <div class="row" style="margin-bottom:8px;">
             <button class="btn small" id="inspFxRot">Rotate 90° (R)</button>
@@ -1030,18 +1036,38 @@ function renderContextPanel() {
           }
           renderAll();
         });
-        $("inspFxW").addEventListener("input", (e) => {
-          fx.w = Number(e.target.value);
+        const applyFxW = (val) => {
+          const n = Math.max(2, Math.round(Number(val) || 2));
+          fx.w = n;
           $("inspFxWVal").textContent = formatLength(fx.w, state.scaleM, state.unitMode);
+          $("inspFxW").max = String(Math.max(200, fx.w + 40));
+          $("inspFxW").value = String(fx.w);
+          $("inspFxWNum").value = String(fx.w);
           renderFixtures();
-        });
-        $("inspFxW").addEventListener("change", () => renderAll());
-        $("inspFxH").addEventListener("input", (e) => {
-          fx.h = Number(e.target.value);
+        };
+        const applyFxH = (val) => {
+          const n = Math.max(2, Math.round(Number(val) || 2));
+          fx.h = n;
           $("inspFxHVal").textContent = formatLength(fx.h, state.scaleM, state.unitMode);
+          $("inspFxH").max = String(Math.max(120, fx.h + 40));
+          $("inspFxH").value = String(fx.h);
+          $("inspFxHNum").value = String(fx.h);
           renderFixtures();
+        };
+        $("inspFxW").addEventListener("input", (e) => applyFxW(e.target.value));
+        $("inspFxW").addEventListener("change", () => renderAll());
+        $("inspFxWNum").addEventListener("change", (e) => {
+          pushUndo();
+          applyFxW(e.target.value);
+          renderAll();
         });
+        $("inspFxH").addEventListener("input", (e) => applyFxH(e.target.value));
         $("inspFxH").addEventListener("change", () => renderAll());
+        $("inspFxHNum").addEventListener("change", (e) => {
+          pushUndo();
+          applyFxH(e.target.value);
+          renderAll();
+        });
         $("inspFxRot").addEventListener("click", () => {
           pushUndo();
           fx.angle = ((fx.angle || 0) + 90) % 360;
@@ -2392,8 +2418,8 @@ function setupViewportEvents() {
       const dy = pt.y - d.fx.y;
       const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
       const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-      d.fx.w = Math.max(6, Math.min(84, Math.round(Math.abs(lx) * 2)));
-      d.fx.h = Math.max(6, Math.min(44, Math.round(Math.abs(ly) * 2)));
+      d.fx.w = Math.max(2, Math.round(Math.abs(lx) * 2));
+      d.fx.h = Math.max(2, Math.round(Math.abs(ly) * 2));
       renderFixtures();
       return;
     }
