@@ -1,13 +1,13 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=4";
+import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=8";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
-} from "./annotations_and_eval.js";
+} from "./annotations_and_eval.js?v=8";
 import {
   initStorage,
   apiLoadVersion,
@@ -994,6 +994,24 @@ function renderContextPanel() {
       if (fx) {
         const curW = fx.w || FIXTURE_CATALOG[fx.kind]?.w || 18;
         const curH = fx.h || FIXTURE_CATALOG[fx.kind]?.h || 12;
+        const isMetricOnly = state.unitMode === "metric";
+        const dimUnit = isMetricOnly ? "cm" : "in";
+        const dimStep = isMetricOnly ? "1" : "0.5";
+        const dimMin = isMetricOnly ? "10" : "4";
+        const uToDisp = (u) =>
+          isMetricOnly
+            ? Math.round(u * state.scaleM * 100)
+            : Math.round(((u * state.scaleM * 100) / 2.54) * 2) / 2;
+        const dispToU = (val) => {
+          const num = Number(val);
+          if (!Number.isFinite(num) || num <= 0) return 2;
+          const u = isMetricOnly ? num / (state.scaleM * 100) : (num * 2.54) / (state.scaleM * 100);
+          return Math.max(2, Math.round(u * 100) / 100);
+        };
+        const curWIn = (curW * state.scaleM * 100) / 2.54;
+        const curHIn = (curH * state.scaleM * 100) / 2.54;
+        const presets = FIXTURE_SIZE_PRESETS[fx.kind] || [];
+
         title.textContent = `Edit ${FIXTURE_CATALOG[fx.kind]?.label || "Fixture"}`;
         body.innerHTML = `
           <div class="field">
@@ -1004,18 +1022,30 @@ function renderContextPanel() {
           </div>
           <div class="field">
             <label>Width: <strong id="inspFxWVal">${formatLength(curW, state.scaleM, state.unitMode)}</strong></label>
-            <div class="row">
-              <input type="range" id="inspFxW" min="2" max="${Math.max(200, curW + 40)}" step="1" value="${curW}" style="flex:1;" />
-              <input type="number" id="inspFxWNum" min="2" step="1" value="${curW}" title="Width in 5cm units (no max limit)" style="width:58px;" />
+            <div class="row" style="align-items:center;gap:6px;">
+              <input type="range" id="inspFxW" min="2" max="${Math.max(120, Math.ceil(curW + 30))}" step="0.25" value="${curW}" style="flex:1;" />
+              <input type="number" id="inspFxWNum" min="${dimMin}" step="${dimStep}" value="${uToDisp(curW)}" title="Width in ${dimUnit} (no max limit)" style="width:64px;" />
+              <span class="hint" style="margin:0;min-width:18px;">${dimUnit}</span>
             </div>
           </div>
           <div class="field">
             <label>Depth: <strong id="inspFxHVal">${formatLength(curH, state.scaleM, state.unitMode)}</strong></label>
-            <div class="row">
-              <input type="range" id="inspFxH" min="2" max="${Math.max(120, curH + 40)}" step="1" value="${curH}" style="flex:1;" />
-              <input type="number" id="inspFxHNum" min="2" step="1" value="${curH}" title="Depth in 5cm units (no max limit)" style="width:58px;" />
+            <div class="row" style="align-items:center;gap:6px;">
+              <input type="range" id="inspFxH" min="2" max="${Math.max(80, Math.ceil(curH + 24))}" step="0.25" value="${curH}" style="flex:1;" />
+              <input type="number" id="inspFxHNum" min="${dimMin}" step="${dimStep}" value="${uToDisp(curH)}" title="Depth in ${dimUnit} (no max limit)" style="width:64px;" />
+              <span class="hint" style="margin:0;min-width:18px;">${dimUnit}</span>
             </div>
           </div>
+          ${presets.length ? `
+          <div class="field">
+            <label>Real-World Sizes</label>
+            <div class="row" style="flex-wrap:wrap;gap:4px;">
+              ${presets.map(([wIn, dIn, lbl], idx) => {
+                const active = Math.abs(curWIn - wIn) < 0.6 && Math.abs(curHIn - dIn) < 0.6;
+                return `<button type="button" class="btn small ${active ? "primary" : ""}" data-fx-preset="${idx}" title="Set to ${wIn}&quot; × ${dIn}&quot;">${lbl}</button>`;
+              }).join("")}
+            </div>
+          </div>` : ""}
           <div class="row" style="margin-bottom:8px;">
             <button class="btn small" id="inspFxRot">Rotate 90° (R)</button>
             <button class="btn small" id="inspFxDup">Duplicate</button>
@@ -1029,6 +1059,7 @@ function renderContextPanel() {
             <input type="checkbox" id="inspFxClearance" ${fx.showClearance ? "checked" : ""} />
             <span>Show 36" (90 cm) clearance guide</span>
           </label>
+          <p class="hint" style="margin-top:6px;">Tip: Drag the blue corner handle on the canvas to resize (~0.5" snap; hold Shift for free size).</p>
         `;
         $("inspFxKind").addEventListener("change", (e) => {
           pushUndo();
@@ -1040,37 +1071,53 @@ function renderContextPanel() {
           }
           renderAll();
         });
-        const applyFxW = (val) => {
-          const n = Math.max(2, Math.round(Number(val) || 2));
+        const applyFxWUnits = (unitsVal) => {
+          const n = Math.max(2, Math.round((Number(unitsVal) || 2) * 100) / 100);
           fx.w = n;
           $("inspFxWVal").textContent = formatLength(fx.w, state.scaleM, state.unitMode);
-          $("inspFxW").max = String(Math.max(200, fx.w + 40));
+          $("inspFxW").max = String(Math.max(120, Math.ceil(fx.w + 30)));
           $("inspFxW").value = String(fx.w);
-          $("inspFxWNum").value = String(fx.w);
+          $("inspFxWNum").value = String(uToDisp(fx.w));
           renderFixtures();
         };
-        const applyFxH = (val) => {
-          const n = Math.max(2, Math.round(Number(val) || 2));
+        const applyFxHUnits = (unitsVal) => {
+          const n = Math.max(2, Math.round((Number(unitsVal) || 2) * 100) / 100);
           fx.h = n;
           $("inspFxHVal").textContent = formatLength(fx.h, state.scaleM, state.unitMode);
-          $("inspFxH").max = String(Math.max(120, fx.h + 40));
+          $("inspFxH").max = String(Math.max(80, Math.ceil(fx.h + 24)));
           $("inspFxH").value = String(fx.h);
-          $("inspFxHNum").value = String(fx.h);
+          $("inspFxHNum").value = String(uToDisp(fx.h));
           renderFixtures();
         };
-        $("inspFxW").addEventListener("input", (e) => applyFxW(e.target.value));
-        $("inspFxW").addEventListener("change", () => renderAll());
-        $("inspFxWNum").addEventListener("change", (e) => {
+        $("inspFxW").addEventListener("input", (e) => applyFxWUnits(e.target.value));
+        $("inspFxW").addEventListener("change", () => {
           pushUndo();
-          applyFxW(e.target.value);
           renderAll();
         });
-        $("inspFxH").addEventListener("input", (e) => applyFxH(e.target.value));
-        $("inspFxH").addEventListener("change", () => renderAll());
+        $("inspFxWNum").addEventListener("change", (e) => {
+          pushUndo();
+          applyFxWUnits(dispToU(e.target.value));
+          renderAll();
+        });
+        $("inspFxH").addEventListener("input", (e) => applyFxHUnits(e.target.value));
+        $("inspFxH").addEventListener("change", () => {
+          pushUndo();
+          renderAll();
+        });
         $("inspFxHNum").addEventListener("change", (e) => {
           pushUndo();
-          applyFxH(e.target.value);
+          applyFxHUnits(dispToU(e.target.value));
           renderAll();
+        });
+        body.querySelectorAll("[data-fx-preset]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const p = presets[Number(btn.dataset.fxPreset)];
+            if (!p) return;
+            pushUndo();
+            fx.w = Math.max(2, Math.round(((p[0] * 2.54) / (state.scaleM * 100)) * 100) / 100);
+            fx.h = Math.max(2, Math.round(((p[1] * 2.54) / (state.scaleM * 100)) * 100) / 100);
+            renderAll();
+          });
         });
         $("inspFxRot").addEventListener("click", () => {
           pushUndo();
@@ -2422,8 +2469,11 @@ function setupViewportEvents() {
       const dy = pt.y - d.fx.y;
       const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
       const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-      d.fx.w = Math.max(2, Math.round(Math.abs(lx) * 2));
-      d.fx.h = Math.max(2, Math.round(Math.abs(ly) * 2));
+      const snap = state.shiftHeld ? 20 : 4; // 0.25u (~0.5") default, 0.05u with Shift
+      d.fx.w = Math.max(2, Math.round(Math.abs(lx) * 2 * snap) / snap);
+      d.fx.h = Math.max(2, Math.round(Math.abs(ly) * 2 * snap) / snap);
+      if ($("inspFxWVal")) $("inspFxWVal").textContent = formatLength(d.fx.w, state.scaleM, state.unitMode);
+      if ($("inspFxHVal")) $("inspFxHVal").textContent = formatLength(d.fx.h, state.scaleM, state.unitMode);
       renderFixtures();
       return;
     }
