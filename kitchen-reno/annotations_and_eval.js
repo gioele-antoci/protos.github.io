@@ -3,7 +3,7 @@
  * plus a lightweight deterministic spatial geometry & clearance validator.
  */
 
-import { FIXTURE_CATALOG } from "./fixtures_svg.js?v=9";
+import { FIXTURE_CATALOG } from "./fixtures_svg.js?v=10";
 
 const WALL_CODE = "#".charCodeAt(0);
 
@@ -97,8 +97,16 @@ export function evaluateLayout(grid, width, height, fixtures = [], annotations =
   }
 
   // 2. Fixture-to-fixture overlaps (> 0.6u)
+  const isUnderCounterPair = (k1, k2) =>
+    (k1 === "cabinet" && (k2 === "dishwasher" || k2 === "sink")) ||
+    (k2 === "cabinet" && (k1 === "dishwasher" || k1 === "sink"));
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
+      const k1 = boxes[i].fx.kind;
+      const k2 = boxes[j].fx.kind;
+      // Upper cabinets sit on the wall above base fixtures; dishwashers/sinks can sit under a counter run
+      if ((k1 === "upper_cabinet") !== (k2 === "upper_cabinet")) continue;
+      if (isUnderCounterPair(k1, k2)) continue;
       const ov = aabbOverlapAmount(boxes[i].box, boxes[j].box);
       if (ov > 0.6) {
         badFixtureIds.add(boxes[i].fx.id);
