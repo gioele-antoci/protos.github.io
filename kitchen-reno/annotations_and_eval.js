@@ -3,7 +3,7 @@
  * plus a lightweight deterministic spatial geometry & clearance validator.
  */
 
-import { FIXTURE_CATALOG } from "./fixtures_svg.js?v=4";
+import { FIXTURE_CATALOG } from "./fixtures_svg.js?v=8";
 
 const WALL_CODE = "#".charCodeAt(0);
 
