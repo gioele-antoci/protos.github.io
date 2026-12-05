@@ -1,13 +1,13 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=8";
+import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=9";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
-} from "./annotations_and_eval.js?v=8";
+} from "./annotations_and_eval.js?v=9";
 import {
   initStorage,
   apiLoadVersion,
