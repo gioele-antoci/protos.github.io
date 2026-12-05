@@ -19,6 +19,82 @@ export const FIXTURE_CATALOG = {
   table: { label: 'Dinette Table (72"×38")', w: 36, h: 19, category: "dining", fill: "#E0E7FF" },
 };
 
+export const FIXTURE_SIZE_PRESETS = {
+  sink: [
+    [18, 18, '18"×18" Bar'],
+    [24, 22, '24"×22" Small'],
+    [27, 22, '27"×22" Single'],
+    [30, 24, '30"×24"'],
+    [33, 24, '33"×24"'],
+    [36, 24, '36"×24"'],
+  ],
+  fridge: [
+    [24, 24, '24"×24" Compact'],
+    [30, 28, '30"×28"'],
+    [33, 30, '33"×30"'],
+    [36, 30, '36"×30" Counter-D'],
+    [36, 34, '36"×34" Std'],
+  ],
+  range30: [
+    [24, 24, '24"×24" Compact'],
+    [30, 26, '30"×26" Std'],
+    [30, 29, '30"×29" Slide-In'],
+  ],
+  range36: [
+    [30, 26, '30"×26"'],
+    [36, 28, '36"×28" Pro'],
+    [48, 28, '48"×28" Pro'],
+  ],
+  dishwasher: [
+    [18, 24, '18"×24" Compact'],
+    [24, 24, '24"×24" Std'],
+  ],
+  wall_oven: [
+    [24, 24, '24"×24"'],
+    [27, 24, '27"×24"'],
+    [30, 24, '30"×24"'],
+  ],
+  washer_dryer: [
+    [24, 24, '24"×24" Compact'],
+    [27, 30, '27"×30" Std'],
+    [29, 32, '29"×32" Large'],
+  ],
+  washer: [
+    [24, 24, '24"×24" Compact'],
+    [27, 30, '27"×30" Std'],
+    [29, 32, '29"×32" Large'],
+  ],
+  dryer: [
+    [24, 24, '24"×24" Compact'],
+    [27, 30, '27"×30" Std'],
+    [29, 32, '29"×32" Large'],
+  ],
+  cabinet: [
+    [18, 24, '18"×24"'],
+    [24, 24, '24"×24"'],
+    [36, 24, '36"×24"'],
+    [48, 24, '48"×24"'],
+    [72, 24, '72"×24"'],
+  ],
+  pantry: [
+    [18, 24, '18"×24"'],
+    [24, 24, '24"×24"'],
+    [30, 24, '30"×24"'],
+    [36, 24, '36"×24"'],
+  ],
+  island: [
+    [48, 30, '48"×30"'],
+    [60, 30, '60"×30"'],
+    [72, 36, '72"×36"'],
+    [84, 36, '84"×36"'],
+  ],
+  table: [
+    [48, 36, '48"×36"'],
+    [60, 36, '60"×36"'],
+    [72, 38, '72"×38"'],
+  ],
+};
+
 function escapeXml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
@@ -28,7 +104,9 @@ function escapeXml(str) {
 }
 
 function fmtDimIn(units, scaleM = 0.05) {
-  return `${Math.round((units * scaleM * 100) / 2.54)}"`;
+  const inches = (units * scaleM * 100) / 2.54;
+  const roundedHalf = Math.round(inches * 2) / 2;
+  return `${Number.isInteger(roundedHalf) ? roundedHalf : roundedHalf.toFixed(1)}"`;
 }
 
 /**
@@ -40,6 +118,10 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   const h = fx.h || meta.h;
   const hw = w / 2;
   const hh = h / 2;
+  const minDim = Math.min(w, h);
+  const titleFs = Math.max(1.7, Math.min(3.1, minDim * 0.25));
+  const subFs = Math.max(1.4, Math.min(2.2, minDim * 0.175));
+  const dimText = `${fmtDimIn(w, scaleM)}×${fmtDimIn(h, scaleM)}`;
   const fill = fx.fill || meta.fill;
   const stroke = hasIssue ? "#EF4444" : selected ? "#2563EB" : "#334155";
   const op = ghost ? ' opacity="0.62"' : "";
@@ -60,65 +142,124 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
 
   // Kind-specific CAD details (front is +hh side)
   if (fx.kind === "fridge") {
+    const doorOff = Math.min(1.5, h * 0.14);
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - 1.5).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - 1.5).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<line x1="0" y1="${(hh - 1.5).toFixed(2)}" x2="0" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<text x="0" y="0.5" text-anchor="middle" font-family="sans-serif" font-size="3.1" font-weight="700" fill="#1E293B">REF</text>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - doorOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - doorOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<line x1="0" y1="${(hh - doorOff).toFixed(2)}" x2="0" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<text x="0" y="${h >= 9 ? (-0.6).toFixed(2) : (0.5).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#1E293B">REF</text>`
     );
+    if (h >= 9 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "range30" || fx.kind === "range36") {
-    const cols = fx.kind === "range36" ? [-hw * 0.58, 0, hw * 0.58] : [-hw * 0.45, hw * 0.45];
-    const rows = [-hh * 0.35, hh * 0.25];
+    const useThreeCols = fx.kind === "range36" && w >= 14.5;
+    const cols = useThreeCols ? [-hw * 0.58, 0, hw * 0.58] : [-hw * 0.45, hw * 0.45];
+    const rows = [-hh * 0.32, hh * 0.24];
+    const burnerR = Math.max(0.75, Math.min(1.85, Math.min(w / (cols.length * 2.9), h * 0.165)));
+    const backOff = Math.min(1.4, h * 0.14);
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + 1.4).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + 1.4).toFixed(2)}" stroke="${stroke}" stroke-width="0.4"${op}/>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + backOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + backOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.4"${op}/>`
     );
     for (const cx of cols) {
       for (const cy of rows) {
-        parts.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="1.85" fill="#475569" fill-opacity="0.25" stroke="${stroke}" stroke-width="0.42"${op}/>`);
+        parts.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="${burnerR.toFixed(2)}" fill="#475569" fill-opacity="0.25" stroke="${stroke}" stroke-width="0.42"${op}/>`);
       }
     }
+    if (h >= 9 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(hh - 0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.9, subFs).toFixed(2)}" font-weight="600" fill="#334155">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "sink") {
-    const bw = Math.min(w * 0.38, 6.8);
-    const bh = Math.min(h * 0.62, 7.6);
+    const isSingle = w < 14; // < ~27.5" renders a single basin
+    const faucetY = -hh + Math.min(1.6, h * 0.16);
+    const faucetLen = Math.min(2.1, h * 0.22);
+    if (isSingle) {
+      const bw = Math.max(2.4, w - Math.min(2.6, w * 0.24));
+      const bh = Math.max(2.4, h - Math.min(3.6, h * 0.34));
+      const by = -bh / 2 + Math.min(0.7, h * 0.06);
+      parts.push(
+        `<rect x="${(-bw / 2).toFixed(2)}" y="${by.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="0.9" fill="#E0F2FE" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+        `<circle cx="0" cy="${(by + bh * 0.45).toFixed(2)}" r="${Math.min(0.65, minDim * 0.07).toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="0.35"${op}/>`
+      );
+    } else {
+      const gap = 0.8;
+      const bw = Math.max(2.4, Math.min((w - 2.6 - gap * 2) / 2, 7.4));
+      const bh = Math.max(2.8, Math.min(h * 0.62, 7.8));
+      const by = -bh / 2 + 0.6;
+      parts.push(
+        `<rect x="${(-bw - gap).toFixed(2)}" y="${by.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="1" fill="#E0F2FE" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+        `<rect x="${gap.toFixed(2)}" y="${by.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="1" fill="#E0F2FE" stroke="${stroke}" stroke-width="0.45"${op}/>`
+      );
+    }
     parts.push(
-      `<rect x="${(-bw - 0.8).toFixed(2)}" y="${(-bh / 2 + 0.6).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="1" fill="#E0F2FE" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<rect x="0.8" y="${(-bh / 2 + 0.6).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="1" fill="#E0F2FE" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<circle cx="0" cy="${(-hh + 1.8).toFixed(2)}" r="0.85" fill="${stroke}"${op}/>`,
-      `<line x1="0" y1="${(-hh + 1.8).toFixed(2)}" x2="0" y2="${(-hh + 4.0).toFixed(2)}" stroke="${stroke}" stroke-width="0.55" stroke-linecap="round"${op}/>`
+      `<circle cx="0" cy="${faucetY.toFixed(2)}" r="${Math.min(0.8, minDim * 0.08).toFixed(2)}" fill="${stroke}"${op}/>`,
+      `<line x1="0" y1="${faucetY.toFixed(2)}" x2="0" y2="${(faucetY + faucetLen).toFixed(2)}" stroke="${stroke}" stroke-width="0.52" stroke-linecap="round"${op}/>`
     );
+    if (w >= 7 && h >= 7) {
+      parts.push(
+        `<text x="0" y="${(hh - 0.55).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.85, subFs).toFixed(2)}" font-weight="600" fill="#0369A1">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "dishwasher") {
+    const doorOff = Math.min(1.5, h * 0.14);
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - 1.5).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - 1.5).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<text x="0" y="0.6" text-anchor="middle" font-family="sans-serif" font-size="3.1" font-weight="700" fill="#1E293B">DW</text>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - doorOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - doorOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<text x="0" y="${h >= 8.5 ? (-0.5).toFixed(2) : (0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#1E293B">DW</text>`
     );
+    if (h >= 8.5 && w >= 7) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "wall_oven") {
+    const inset = Math.min(1.5, minDim * 0.15);
     parts.push(
-      `<rect x="${(-hw + 1.5).toFixed(2)}" y="${(-hh + 1.5).toFixed(2)}" width="${(w - 3).toFixed(2)}" height="${(h - 3).toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="0.35" stroke-dasharray="1.4,1"${op}/>`,
-      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="2.8" font-weight="700" fill="#1E293B">OVEN</text>`
+      `<rect x="${(-hw + inset).toFixed(2)}" y="${(-hh + inset).toFixed(2)}" width="${Math.max(1, w - inset * 2).toFixed(2)}" height="${Math.max(1, h - inset * 2).toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="0.35" stroke-dasharray="1.4,1"${op}/>`,
+      `<text x="0" y="${h >= 9 ? (-0.4).toFixed(2) : (0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.8, titleFs).toFixed(2)}" font-weight="700" fill="#1E293B">OVEN</text>`
     );
+    if (h >= 9 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "washer_dryer" || fx.kind === "washer" || fx.kind === "dryer") {
-    const r = Math.max(2.2, Math.min(hw, hh) * 0.56);
+    const r = Math.max(1.5, Math.min(hw, hh) * 0.52);
     const lbl = fx.kind === "washer_dryer" ? "W/D" : fx.kind === "washer" ? "W" : "D";
+    const backOff = Math.min(1.6, h * 0.14);
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + 1.6).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + 1.6).toFixed(2)}" stroke="${stroke}" stroke-width="0.4"${op}/>`,
-      `<circle cx="0" cy="0.6" r="${r.toFixed(2)}" fill="#FFFFFF" fill-opacity="0.65" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<text x="0" y="1.7" text-anchor="middle" font-family="sans-serif" font-size="2.9" font-weight="700" fill="#1E3A8A">${lbl}</text>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + backOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + backOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.4"${op}/>`,
+      `<circle cx="0" cy="${(h >= 10 ? 0.2 : 0.5).toFixed(2)}" r="${r.toFixed(2)}" fill="#FFFFFF" fill-opacity="0.65" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<text x="0" y="${(h >= 10 ? 1.1 : 1.4).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.9, titleFs).toFixed(2)}" font-weight="700" fill="#1E3A8A">${lbl}</text>`
     );
+    if (h >= 10 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(hh - 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.85, subFs).toFixed(2)}" font-weight="600" fill="#1E40AF">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "pantry") {
     parts.push(
       `<line x1="${(-hw).toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.35" opacity="0.5"/>`,
       `<line x1="${hw.toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${(-hw).toFixed(2)}" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.35" opacity="0.5"/>`,
-      `<text x="0" y="1.0" text-anchor="middle" font-family="sans-serif" font-size="2.6" font-weight="700" fill="#78350F">PNT</text>`
+      `<text x="0" y="${h >= 9 ? (-0.3).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">PNT</text>`
     );
+    if (h >= 9 && w >= 7) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "island") {
     parts.push(
       `<line x1="${(-hw + 1).toFixed(2)}" y1="${(-hh + 2.5).toFixed(2)}" x2="${(hw - 1).toFixed(2)}" y2="${(-hh + 2.5).toFixed(2)}" stroke="#B45309" stroke-width="0.35" stroke-dasharray="1.6,1.2" opacity="0.65"/>`,
-      `<text x="0" y="-0.4" text-anchor="middle" font-family="sans-serif" font-size="3.1" font-weight="700" fill="#78350F">${escapeXml(fx.label || "ISLAND")}</text>`,
-      `<text x="0" y="3.1" text-anchor="middle" font-family="sans-serif" font-size="2.5" font-weight="600" fill="#92400E">${fmtDimIn(w, scaleM)}×${fmtDimIn(h, scaleM)}</text>`
+      `<text x="0" y="-0.4" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#78350F">${escapeXml(fx.label || "ISLAND")}</text>`,
+      `<text x="0" y="3.1" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.5, subFs + 0.3).toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
     );
   } else if (fx.kind === "cabinet") {
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - 1.3).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - 1.3).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`,
-      `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="2.7" font-weight="600" fill="#78350F">${fmtDimIn(w, scaleM)}×${fmtDimIn(h, scaleM)}</text>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`,
+      `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.5, Math.min(2.7, minDim * 0.23)).toFixed(2)}" font-weight="600" fill="#78350F">${dimText}</text>`
     );
   } else if (fx.kind === "table") {
     const chairs = [-w * 0.28, w * 0.28];
@@ -129,7 +270,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       );
     }
     parts.push(
-      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="3.0" font-weight="700" fill="#312E81">TABLE ${fmtDimIn(w, scaleM)}×${fmtDimIn(h, scaleM)}</text>`
+      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#312E81">TABLE ${dimText}</text>`
     );
   }
 
