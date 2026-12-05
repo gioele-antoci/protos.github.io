@@ -34,6 +34,9 @@ const state = {
   originalPlan: null,
   versions: [],
   activeVersionId: null,
+  storageMode: "cloud",
+  saveState: "saved", // saved | unsaved | saving | locked | error
+  lastSavedAt: null,
   dirty: false,
   grid: null, // Uint8Array
   width: 472,
@@ -582,6 +585,7 @@ function renderAll() {
   updateMobileDrawerSummary();
   if (state._ready && state.undoStack.length > 0) {
     state.dirty = true;
+    setSaveStatus(isActiveLocked() ? "locked" : "unsaved");
     scheduleAutoSave();
   }
 }
@@ -2844,22 +2848,98 @@ function applyLoadedPlan(planObj) {
   state._ready = true;
 }
 
+function setSaveStatus(status, detail = "") {
+  state.saveState = status;
+  const badge = $("storageBadge");
+  const saveBtn = $("btnSave");
+  const prefix = state.storageMode === "cloud" ? "☁️" : state.storageMode === "server" ? "💾" : "Offline";
+
+  if (badge) {
+    if (status === "saving") {
+      badge.textContent = "↻ Saving…";
+      badge.className = "pill-storage saving";
+      badge.title = "Saving changes to backend…";
+    } else if (status === "saved") {
+      const t = state.lastSavedAt
+        ? state.lastSavedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        : "";
+      badge.textContent = t ? `${prefix} Saved ${t}` : `${prefix} Saved`;
+      badge.className = "pill-storage " + (state.storageMode === "static" ? "offline" : "cloud");
+      badge.title = detail || (state.storageMode === "cloud" ? "Synced to Cloudflare D1" : "Saved");
+    } else if (status === "unsaved") {
+      badge.textContent = "● Unsaved…";
+      badge.className = "pill-storage unsaved";
+      badge.title = "Unsaved changes — auto-saving shortly";
+    } else if (status === "locked") {
+      badge.textContent = "🔒 Read-only";
+      badge.className = "pill-storage unsaved";
+      badge.title = "Locked baseline — use Save As to keep edits";
+    } else if (status === "error") {
+      badge.textContent = "⚠ Save failed";
+      badge.className = "pill-storage error";
+      badge.title = detail || "Save failed — click Save to retry";
+    }
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = status === "saving";
+    if (status === "saving") {
+      saveBtn.textContent = "Saving…";
+      saveBtn.classList.remove("saved-flash");
+    } else if (status === "unsaved") {
+      saveBtn.textContent = "Save •";
+      saveBtn.classList.remove("saved-flash");
+    } else if (status === "error") {
+      saveBtn.textContent = "Retry Save";
+      saveBtn.classList.remove("saved-flash");
+    } else if (!saveBtn.classList.contains("saved-flash")) {
+      saveBtn.textContent = "Save";
+    }
+  }
+}
+
+function flashSavedButton() {
+  const saveBtn = $("btnSave");
+  if (!saveBtn) return;
+  saveBtn.textContent = "✓ Saved";
+  saveBtn.classList.add("saved-flash");
+  clearTimeout(flashSavedButton._t);
+  flashSavedButton._t = setTimeout(() => {
+    saveBtn.classList.remove("saved-flash");
+    saveBtn.textContent = state.dirty ? "Save •" : "Save";
+  }, 1800);
+}
+
 async function saveToServer({ silent = false } = {}) {
   if (isActiveLocked()) {
+    setSaveStatus("locked");
     if (silent) return;
     showToast("Locked baseline — use Save As for a new version");
     openSaveAsModal();
     return;
   }
+  setSaveStatus("saving");
   const payload = buildPlanPayload();
-  const data = await apiSaveVersion(state.activeVersionId, payload);
-  if (data?.ok) {
-    if (data.versions) state.versions = data.versions;
-    state.dirty = false;
-    renderVersionControls();
-    if (!silent) showToast(`Saved "${getActiveVersion()?.name || "plan"}"`);
-  } else if (!silent) {
-    showToast("Error saving floor plan");
+  try {
+    const data = await apiSaveVersion(state.activeVersionId, payload);
+    if (data?.ok) {
+      if (data.versions) state.versions = data.versions;
+      state.dirty = false;
+      state.lastSavedAt = new Date();
+      renderVersionControls();
+      setSaveStatus("saved");
+      if (!silent) {
+        flashSavedButton();
+        const dest = state.storageMode === "cloud" ? "Cloudflare D1" : state.storageMode === "server" ? "server" : "browser";
+        showToast(`✓ Saved "${getActiveVersion()?.name || "plan"}" to ${dest}`);
+      }
+    } else {
+      setSaveStatus("error");
+      if (!silent) showToast("Error saving floor plan");
+    }
+  } catch (err) {
+    setSaveStatus("error", String(err));
+    if (!silent) showToast("Save failed — check connection");
   }
 }
 
@@ -2890,6 +2970,7 @@ async function switchVersion(versionId) {
     state.activeVersionId = data.activeId || versionId;
     applyLoadedPlan(data.plan);
     renderVersionControls();
+    setSaveStatus(isActiveLocked() ? "locked" : "saved");
     showToast(`Switched to "${data.version?.name || versionId}"`);
   } catch {
     showToast("Failed to load version");
@@ -2917,17 +2998,23 @@ async function confirmSaveAs() {
   }
   const locked = $("saveAsLockedChk").checked;
   try {
+    setSaveStatus("saving");
     const data = await apiCreateVersion({ name, plan: buildPlanPayload(), locked });
     state.versions = data.versions;
     state.activeVersionId = data.activeId;
     state.dirty = false;
+    state.lastSavedAt = new Date();
     state.undoStack = [];
     state.redoStack = [];
     updateHistoryButtons();
     $("saveAsModal").classList.remove("open");
     renderVersionControls();
-    showToast(`Saved as "${name}"`);
+    setSaveStatus(locked ? "locked" : "saved");
+    flashSavedButton();
+    const dest = state.storageMode === "cloud" ? "Cloudflare D1" : state.storageMode === "server" ? "server" : "browser";
+    showToast(`✓ Saved as "${name}" in ${dest}`);
   } catch {
+    setSaveStatus("error");
     showToast("Could not create version");
   }
 }
@@ -2937,6 +3024,7 @@ async function toggleVersionLock(versionId, nextLocked) {
     const data = await apiPatchVersion(versionId, { locked: nextLocked });
     state.versions = data.versions;
     renderVersionControls();
+    setSaveStatus(isActiveLocked() ? "locked" : state.dirty ? "unsaved" : "saved");
     showToast(nextLocked ? "Version locked as baseline" : "Version unlocked for editing");
   } catch {
     showToast("Could not update lock");
@@ -3064,21 +3152,7 @@ function exportPng() {
 
 async function init() {
   const initData = await initStorage();
-  const badge = $("storageBadge");
-  if (badge) {
-    if (initData.mode === "cloud") {
-      badge.textContent = "☁️ D1";
-      badge.className = "pill-storage cloud";
-      badge.title = "Synced to Cloudflare D1";
-    } else if (initData.mode === "server") {
-      badge.textContent = "Local";
-      badge.className = "pill-storage cloud";
-    } else {
-      badge.textContent = "Offline";
-      badge.className = "pill-storage offline";
-      badge.title = "Offline browser localStorage fallback";
-    }
-  }
+  state.storageMode = initData.mode || "cloud";
 
   state.versions = initData.versions || [];
   state.activeVersionId = initData.activeId || null;
@@ -3099,6 +3173,7 @@ async function init() {
   renderGhostLayer();
   renderAll();
   renderVersionControls();
+  setSaveStatus(isActiveLocked() ? "locked" : "saved");
   fitKitchenDinette();
 
   // Wire toolbar & header controls
