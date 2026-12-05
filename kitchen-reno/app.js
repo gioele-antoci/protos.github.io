@@ -977,15 +977,33 @@ function renderContextPanel() {
             <button class="btn small danger-outline" id="inspLblDelete">Delete Label</button>
           </div>
         `;
-        $("inspLblText").addEventListener("change", (e) => {
-          const val = e.target.value.trim();
+        let pushedTextUndo = false;
+        const commitLblText = (rawVal) => {
+          const val = rawVal.trim();
           if (!val) return;
-          pushUndo();
+          if (!pushedTextUndo) {
+            pushUndo();
+            pushedTextUndo = true;
+          }
           lbl.text = val;
           if (lbl.roomId && state.plan.rooms[lbl.roomId]) {
             state.plan.rooms[lbl.roomId].name = val;
           }
-          renderAll();
+          renderLabels();
+          markDirty();
+        };
+        $("inspLblText").addEventListener("input", (e) => {
+          commitLblText(e.target.value);
+        });
+        $("inspLblText").addEventListener("change", (e) => {
+          commitLblText(e.target.value);
+          renderSidebar();
+        });
+        $("inspLblText").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.target.blur();
+          }
         });
         $("inspLblScale").addEventListener("input", (e) => {
           lbl.scale = Number(e.target.value);
