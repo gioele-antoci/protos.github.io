@@ -10,6 +10,9 @@ export const FIXTURE_CATALOG = {
   dishwasher: { label: 'Dishwasher (24"×24")', w: 12, h: 12, category: "appliance", fill: "#E2E8F0" },
   sink: { label: 'Sink Base (36"×24")', w: 18, h: 12, category: "appliance", fill: "#F1F5F9" },
   wall_oven: { label: 'Oven / Micro (30"×24")', w: 15, h: 12, category: "appliance", fill: "#CBD5E1" },
+  washer_dryer: { label: 'Washer/Dryer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#DBEAFE" },
+  washer: { label: 'Washer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#DBEAFE" },
+  dryer: { label: 'Dryer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#E0E7FF" },
   cabinet: { label: 'Base Cabinet (24"d)', w: 24, h: 12, category: "cabinet", fill: "#FEF3C7" },
   pantry: { label: 'Tall Pantry (24"×24")', w: 12, h: 12, category: "cabinet", fill: "#FDE68A" },
   island: { label: 'Kitchen Island (72"×36")', w: 36, h: 18, category: "cabinet", fill: "#FDE68A" },
@@ -91,6 +94,14 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     parts.push(
       `<rect x="${(-hw + 1.5).toFixed(2)}" y="${(-hh + 1.5).toFixed(2)}" width="${(w - 3).toFixed(2)}" height="${(h - 3).toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="0.35" stroke-dasharray="1.4,1"${op}/>`,
       `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="2.8" font-weight="700" fill="#1E293B">OVEN</text>`
+    );
+  } else if (fx.kind === "washer_dryer" || fx.kind === "washer" || fx.kind === "dryer") {
+    const r = Math.max(2.2, Math.min(hw, hh) * 0.56);
+    const lbl = fx.kind === "washer_dryer" ? "W/D" : fx.kind === "washer" ? "W" : "D";
+    parts.push(
+      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + 1.6).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + 1.6).toFixed(2)}" stroke="${stroke}" stroke-width="0.4"${op}/>`,
+      `<circle cx="0" cy="0.6" r="${r.toFixed(2)}" fill="#FFFFFF" fill-opacity="0.65" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<text x="0" y="1.7" text-anchor="middle" font-family="sans-serif" font-size="2.9" font-weight="700" fill="#1E3A8A">${lbl}</text>`
     );
   } else if (fx.kind === "pantry") {
     parts.push(
