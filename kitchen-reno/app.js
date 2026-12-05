@@ -1,7 +1,7 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js";
+import { FIXTURE_CATALOG, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=4";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
