@@ -1,13 +1,13 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=9";
+import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=10";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
-} from "./annotations_and_eval.js?v=9";
+} from "./annotations_and_eval.js?v=10";
 import {
   initStorage,
   apiLoadVersion,
@@ -625,8 +625,11 @@ function renderFixtures() {
   const layer = $("fixturesLayer");
   if (!layer) return;
   const badSet = state.lastEval?.badFixtureIds || new Set();
+  const sorted = [...(state.plan.fixtures || [])].sort(
+    (a, b) => getFixtureZOrder(a.kind) - getFixtureZOrder(b.kind)
+  );
   let html = "";
-  for (const fx of state.plan.fixtures || []) {
+  for (const fx of sorted) {
     const isSel = state.selected?.type === "fixture" && state.selected.id === fx.id;
     const inner = renderFixtureInnerMarkup(fx, {
       selected: isSel,
@@ -874,7 +877,11 @@ function renderContextPanel() {
           </div>
           <div class="field">
             <label>Width: <strong id="inspWidthLbl">${formatLength(op.widthUnits, state.scaleM, state.unitMode)}</strong></label>
-            <input type="range" id="inspWidth" min="10" max="60" step="1" value="${op.widthUnits}" />
+            <div class="row" style="align-items:center;gap:6px;">
+              <input type="range" id="inspWidth" min="6" max="${Math.max(80, Math.ceil(op.widthUnits + 20))}" step="0.5" value="${op.widthUnits}" style="flex:1;" />
+              <input type="number" id="inspWidthNum" min="4" step="${state.unitMode === "metric" ? "1" : "0.5"}" value="${state.unitMode === "metric" ? Math.round(op.widthUnits * state.scaleM * 100) : Math.round(((op.widthUnits * state.scaleM * 100) / 2.54) * 2) / 2}" style="width:64px;" />
+              <span class="hint" style="margin:0;min-width:18px;">${state.unitMode === "metric" ? "cm" : "in"}</span>
+            </div>
           </div>
           <div class="field">
             <label>Angle (${op.angle || 0}°)</label>
@@ -893,12 +900,29 @@ function renderContextPanel() {
           op.kind = e.target.value;
           renderAll();
         });
-        $("inspWidth").addEventListener("input", (e) => {
-          op.widthUnits = Number(e.target.value);
+        const applyOpWidthUnits = (u) => {
+          op.widthUnits = Math.max(4, Math.round((Number(u) || 4) * 100) / 100);
           $("inspWidthLbl").textContent = formatLength(op.widthUnits, state.scaleM, state.unitMode);
+          $("inspWidth").max = String(Math.max(80, Math.ceil(op.widthUnits + 20)));
+          $("inspWidth").value = String(op.widthUnits);
+          $("inspWidthNum").value = String(
+            state.unitMode === "metric"
+              ? Math.round(op.widthUnits * state.scaleM * 100)
+              : Math.round(((op.widthUnits * state.scaleM * 100) / 2.54) * 2) / 2
+          );
           renderOpenings();
-        });
+        };
+        $("inspWidth").addEventListener("input", (e) => applyOpWidthUnits(e.target.value));
         $("inspWidth").addEventListener("change", () => {
+          pushUndo();
+          renderSidebar();
+        });
+        $("inspWidthNum").addEventListener("change", (e) => {
+          const v = Number(e.target.value);
+          if (!Number.isFinite(v) || v <= 0) return;
+          pushUndo();
+          const u = state.unitMode === "metric" ? v / (state.scaleM * 100) : (v * 2.54) / (state.scaleM * 100);
+          applyOpWidthUnits(u);
           renderSidebar();
         });
         $("inspRot90").addEventListener("click", () => {
@@ -1437,7 +1461,11 @@ function renderContextPanel() {
       </div>
       <div class="field">
         <label>Width: <strong id="optOpW">${formatLength(state.openingWidth, state.scaleM, state.unitMode)}</strong></label>
-        <input type="range" id="optOpWidth" min="10" max="60" value="${state.openingWidth}" />
+        <div class="row" style="align-items:center;gap:6px;">
+          <input type="range" id="optOpWidth" min="6" max="${Math.max(80, Math.ceil(state.openingWidth + 20))}" step="0.5" value="${state.openingWidth}" style="flex:1;" />
+          <input type="number" id="optOpWidthNum" min="4" step="${state.unitMode === "metric" ? "1" : "0.5"}" value="${state.unitMode === "metric" ? Math.round(state.openingWidth * state.scaleM * 100) : Math.round(((state.openingWidth * state.scaleM * 100) / 2.54) * 2) / 2}" style="width:64px;" />
+          <span class="hint" style="margin:0;min-width:18px;">${state.unitMode === "metric" ? "cm" : "in"}</span>
+        </div>
       </div>
       <p class="hint" style="margin:0;">Hover any wall to auto-snap, then click to place. Hold Shift for free placement.</p>
     `;
@@ -1448,9 +1476,23 @@ function renderContextPanel() {
         renderContextPanel();
       })
     );
-    $("optOpWidth").addEventListener("input", (e) => {
-      state.openingWidth = Number(e.target.value);
+    const applyOptOpWidthUnits = (u) => {
+      state.openingWidth = Math.max(4, Math.round((Number(u) || 4) * 100) / 100);
       $("optOpW").textContent = formatLength(state.openingWidth, state.scaleM, state.unitMode);
+      $("optOpWidth").max = String(Math.max(80, Math.ceil(state.openingWidth + 20)));
+      $("optOpWidth").value = String(state.openingWidth);
+      $("optOpWidthNum").value = String(
+        state.unitMode === "metric"
+          ? Math.round(state.openingWidth * state.scaleM * 100)
+          : Math.round(((state.openingWidth * state.scaleM * 100) / 2.54) * 2) / 2
+      );
+    };
+    $("optOpWidth").addEventListener("input", (e) => applyOptOpWidthUnits(e.target.value));
+    $("optOpWidthNum").addEventListener("change", (e) => {
+      const v = Number(e.target.value);
+      if (!Number.isFinite(v) || v <= 0) return;
+      const u = state.unitMode === "metric" ? v / (state.scaleM * 100) : (v * 2.54) / (state.scaleM * 100);
+      applyOptOpWidthUnits(u);
     });
   } else if (state.tool === "fill") {
     title.textContent = "Room Fill & Zone Paint";
