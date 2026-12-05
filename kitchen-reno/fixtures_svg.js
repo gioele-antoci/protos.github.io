@@ -15,7 +15,9 @@ export const FIXTURE_CATALOG = {
   dryer: { label: 'Dryer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#E0E7FF" },
   cabinet: { label: 'Base Cabinet (24"d)', w: 24, h: 12, category: "cabinet", fill: "#FEF3C7" },
   pantry: { label: 'Tall Pantry (24"×24")', w: 12, h: 12, category: "cabinet", fill: "#FDE68A" },
+  closet: { label: 'Closet (48"×24")', w: 24, h: 12, category: "cabinet", fill: "#F1F5F9" },
   island: { label: 'Kitchen Island (72"×36")', w: 36, h: 18, category: "cabinet", fill: "#FDE68A" },
+  bench: { label: 'Bench / Mudroom (48"×18")', w: 24, h: 9, category: "dining", fill: "#FEF3C7" },
   table: { label: 'Dinette Table (72"×38")', w: 36, h: 19, category: "dining", fill: "#E0E7FF" },
 };
 
@@ -82,11 +84,24 @@ export const FIXTURE_SIZE_PRESETS = {
     [30, 24, '30"×24"'],
     [36, 24, '36"×24"'],
   ],
+  closet: [
+    [24, 24, '24"×24"'],
+    [36, 24, '36"×24"'],
+    [48, 24, '48"×24"'],
+    [60, 24, '60"×24"'],
+    [72, 24, '72"×24"'],
+  ],
   island: [
     [48, 30, '48"×30"'],
     [60, 30, '60"×30"'],
     [72, 36, '72"×36"'],
     [84, 36, '84"×36"'],
+  ],
+  bench: [
+    [36, 16, '36"×16"'],
+    [48, 18, '48"×18"'],
+    [60, 18, '60"×18"'],
+    [72, 20, '72"×20"'],
   ],
   table: [
     [48, 36, '48"×36"'],
@@ -261,6 +276,29 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       `<line x1="${(-hw).toFixed(2)}" y1="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`,
       `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.5, Math.min(2.7, minDim * 0.23)).toFixed(2)}" font-weight="600" fill="#78350F">${dimText}</text>`
     );
+  } else if (fx.kind === "closet") {
+    const frontOff = Math.min(1.3, h * 0.14);
+    parts.push(
+      `<line x1="${(-hw + 1.4).toFixed(2)}" y1="0" x2="${(hw - 1.4).toFixed(2)}" y2="0" stroke="#64748B" stroke-width="0.4" stroke-dasharray="1.8,1.2"${op}/>`,
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - frontOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - frontOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
+      `<text x="0" y="${h >= 9 ? (-0.7).toFixed(2) : (0.5).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.7, titleFs).toFixed(2)}" font-weight="700" fill="#334155">CLOSET</text>`
+    );
+    if (h >= 9 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
+      );
+    }
+  } else if (fx.kind === "bench") {
+    const backOff = Math.min(1.5, h * 0.18);
+    parts.push(
+      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + backOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + backOff).toFixed(2)}" stroke="#92400E" stroke-width="0.45" opacity="0.75"${op}/>`,
+      `<text x="0" y="${h >= 8 ? (-0.2).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">BENCH</text>`
+    );
+    if (h >= 8 && w >= 8) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "table") {
     const chairs = [-w * 0.28, w * 0.28];
     for (const cx of chairs) {
