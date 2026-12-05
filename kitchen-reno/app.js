@@ -2861,9 +2861,9 @@ function setSaveStatus(status, detail = "") {
       badge.title = "Saving changes to backend…";
     } else if (status === "saved") {
       const t = state.lastSavedAt
-        ? state.lastSavedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        ? state.lastSavedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
         : "";
-      badge.textContent = t ? `${prefix} Saved ${t}` : `${prefix} Saved`;
+      badge.textContent = t ? `${prefix} ${t}` : `${prefix} Saved`;
       badge.className = "pill-storage " + (state.storageMode === "static" ? "offline" : "cloud");
       badge.title = detail || (state.storageMode === "cloud" ? "Synced to Cloudflare D1" : "Saved");
     } else if (status === "unsaved") {
