@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Main Floor Plan Modifier</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+        <polyline points="9 22 9 12 15 12 15 22"/>
+      </svg>
+      <span class="brand-title hide-xs">Main Floor</span>
+      <span class="pill-scale">1u = 5cm</span>
+    </div>
+
+    <div class="toolbar-group version-bar">
+      <select id="versionSelect" class="select-compact version-select" title="Switch saved version"></select>
+      <button class="btn small" id="btnToggleLock" title="Lock/Unlock active version">🔓</button>
+      <button class="btn small" id="btnManageVersions" title="Manage, rename, or delete versions">⚙</button>
+    </div>
+
+    <div class="toolbar-group primary-actions">
+      <button class="btn" id="btnUndo" title="Undo (Ctrl+Z)" disabled>↶ <span class="hide-xs">Undo</span></button>
+      <button class="btn" id="btnRedo" title="Redo (Ctrl+Y)" disabled>↷ <span class="hide-xs">Redo</span></button>
+      <button class="btn primary" id="btnSave" title="Save active version (Ctrl+S)">Save</button>
+      <button class="btn" id="btnSaveAs" title="Save As new version">Save As</button>
+    </div>
+
+    <button class="btn mobile-menu-btn" id="btnMobileMenu" type="button" aria-expanded="false">☰</button>
+
+    <div class="topbar-secondary" id="topbarSecondary">
+      <div class="toolbar-group">
+        <label class="toggle-chip"><input type="checkbox" id="chkGrid" checked /><span>Grid (1m)</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="chkGhost" /><span>Original Walls</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="chkShowAreas" checked /><span>Room Areas</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="chkWallDims" checked /><span>Wall Dims</span></label>
+        <select id="unitMode" class="select-compact" title="Measurement Units">
+          <option value="both">m + ft/in</option>
+          <option value="metric">Metric (m / m²)</option>
+          <option value="imperial">Imperial (ft / sq ft)</option>
+        </select>
+      </div>
+
+      <div class="spacer hide-mobile"></div>
+
+      <div class="toolbar-group export-actions">
+        <button class="btn" id="btnExportSvg">Export SVG</button>
+        <button class="btn" id="btnExportPng">Export PNG</button>
+        <button class="btn" id="btnExportJson">JSON ▾</button>
+        <input type="file" id="importJsonInput" accept=".json" hidden />
+        <button class="btn danger-outline" id="btnReset">Reset Original</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Tool Rail (left on desktop, thumb bar above drawer on mobile) -->
+    <nav class="tool-rail" id="toolRail">
+      <button class="tool-btn active" data-tool="select" title="Select & Move (V)">
+        <span class="tool-icon">⌖</span>
+        <span class="tool-label">Select</span>
+        <kbd>V</kbd>
+      </button>
+      <button class="tool-btn" data-tool="wall" title="Draw Wall (W)">
+        <span class="tool-icon">▬</span>
+        <span class="tool-label">Wall</span>
+        <kbd>W</kbd>
+      </button>
+      <button class="tool-btn" data-tool="demolish" title="Demolish / Remove Wall (X)">
+        <span class="tool-icon">⌫</span>
+        <span class="tool-label">Demolish</span>
+        <kbd>X</kbd>
+      </button>
+      <button class="tool-btn" data-tool="enlarge" title="Enlarge Room / Clear Cabinets & Push Wall Back (E)">
+        <span class="tool-icon">⤢</span>
+        <span class="tool-label">Enlarge</span>
+        <kbd>E</kbd>
+      </button>
+      <button class="tool-btn" data-tool="opening" title="Place Door or Window (D)">
+        <span class="tool-icon">🚪</span>
+        <span class="tool-label">Door/Win</span>
+        <kbd>D</kbd>
+      </button>
+      <button class="tool-btn" data-tool="fixture" title="Place Appliances &amp; Cabinets (A)">
+        <span class="tool-icon">🍳</span>
+        <span class="tool-label">Kitchen</span>
+        <kbd>A</kbd>
+      </button>
+      <button class="tool-btn" data-tool="fill" title="Fill / Paint Room Zone (B)">
+        <span class="tool-icon">◧</span>
+        <span class="tool-label">Room</span>
+        <kbd>B</kbd>
+      </button>
+      <button class="tool-btn" data-tool="label" title="Add Room Label (L)">
+        <span class="tool-icon">Aa</span>
+        <span class="tool-label">Label</span>
+        <kbd>L</kbd>
+      </button>
+      <button class="tool-btn" data-tool="measure" title="Measure Distance (M)">
+        <span class="tool-icon">📏</span>
+        <span class="tool-label">Measure</span>
+        <kbd>M</kbd>
+      </button>
+      <button class="tool-btn" data-tool="pan" title="Pan View (H or Space+Drag)">
+        <span class="tool-icon">✋</span>
+        <span class="tool-label">Pan</span>
+        <kbd>H</kbd>
+      </button>
+    </nav>
+
+    <!-- Main SVG Canvas Viewport -->
+    <main class="viewport" id="viewport">
+      <svg id="floorSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 472 315">
+        <defs>
+          <pattern id="gridMinor" width="5" height="5" patternUnits="userSpaceOnUse">
+            <path d="M 5 0 L 0 0 0 5" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="0.22" />
+          </pattern>
+          <pattern id="gridMajor" width="20" height="20" patternUnits="userSpaceOnUse">
+            <rect width="20" height="20" fill="url(#gridMinor)" />
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(100,116,139,0.36)" stroke-width="0.38" />
+          </pattern>
+        </defs>
+        <rect id="bgRect" x="0" y="0" width="472" height="315" fill="#F8FAFC" stroke="#94A3B8" stroke-width="0.6" />
+        <rect id="gridOverlay" x="0" y="0" width="472" height="315" fill="url(#gridMajor)" pointer-events="none" />
+        <g id="roomsLayer"></g>
+        <g id="ghostLayer" pointer-events="none" style="display:none;"></g>
+        <g id="wallsLayer"></g>
+        <g id="fixturesLayer"></g>
+        <g id="openingsLayer"></g>
+        <g id="wallDimsLayer" pointer-events="none"></g>
+        <g id="dimensionsLayer"></g>
+        <g id="labelsLayer"></g>
+        <g id="previewLayer" pointer-events="none"></g>
+      </svg>
+
+      <!-- Status HUD -->
+      <div class="status-hud" id="statusHud">
+        <span id="cursorCoord">X: 0.00 m, Y: 0.00 m</span>
+        <span class="sep">·</span>
+        <span id="hoverRoomInfo">Outside</span>
+        <span class="sep hide-mobile">·</span>
+        <span id="toolHint" class="hide-mobile">Click an opening, label, or measurement to edit</span>
+      </div>
+
+      <!-- Floating Quick Selection Actions -->
+      <div class="quick-selection-bar" id="quickSelectionBar" hidden></div>
+
+      <!-- Zoom HUD -->
+      <div class="zoom-hud">
+        <button class="btn icon-btn" id="btnZoomOut" title="Zoom Out">−</button>
+        <span id="zoomPct" class="zoom-pct">100%</span>
+        <button class="btn icon-btn" id="btnZoomIn" title="Zoom In">+</button>
+        <button class="btn" id="btnZoomKD" title="Focus Kitchen &amp; Dinette">K+D</button>
+        <button class="btn" id="btnZoomFit" title="Fit Entire Main Floor">Full</button>
+      </div>
+    </main>
+
+    <!-- Inspector Sidebar (Right on desktop, Collapsible Bottom Drawer on mobile) -->
+    <aside class="sidebar" id="sidebar">
+      <button class="sidebar-drawer-toggle" id="btnDrawerToggle" type="button" aria-expanded="false">
+        <span class="drawer-grip"></span>
+        <span class="drawer-summary" id="drawerSummary">Options, Rooms &amp; Areas</span>
+        <span class="drawer-chevron" id="drawerChevron">▲</span>
+      </button>
+
+      <div class="sidebar-content" id="sidebarContent">
+        <section class="card" id="contextCard">
+          <h3 id="contextTitle">Tool Options</h3>
+          <div id="contextBody"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3>Rooms &amp; Zones</h3>
+            <button class="btn small" id="btnAddZone">+ Add Zone</button>
+          </div>
+          <div id="roomsList" class="rooms-list"></div>
+          <div class="total-area-row">
+            <span>Total Interior Area</span>
+            <strong id="totalAreaVal">0.0 m²</strong>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3>Doors, Windows &amp; Measures</h3>
+            <button class="btn small" id="btnClearMeasures" title="Clear all measurement lines">Clear Dims</button>
+          </div>
+          <div id="itemsList" class="items-list"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Save As Modal -->
+<div class="modal-backdrop" id="saveAsModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Save As New Version</h3>
+      <button class="btn small" id="btnCloseSaveAsModal">✕</button>
+    </div>
+    <div class="field">
+      <label>Version Name</label>
+      <input type="text" id="saveAsNameInput" placeholder="e.g. Future Kitchen Layout" />
+    </div>
+    <div class="quick-chips" id="saveAsChips">
+      <button type="button" class="btn small" data-preset="Current Kitchen">Current Kitchen</button>
+      <button type="button" class="btn small" data-preset="After Demo (Before Reno)">After Demo (Before Reno)</button>
+      <button type="button" class="btn small" data-preset="Future Layout">Future Layout</button>
+      <button type="button" class="btn small" data-preset="Island Option">Island Option</button>
+    </div>
+    <label class="toggle-chip" style="margin-top:10px;">
+      <input type="checkbox" id="saveAsLockedChk" />
+      <span>Lock as read-only baseline (prevent accidental edits)</span>
+    </label>
+    <div class="modal-actions">
+      <button class="btn" id="btnCancelSaveAs">Cancel</button>
+      <button class="btn primary" id="btnConfirmSaveAs">Save As Version</button>
+    </div>
+  </div>
+</div>
+
+<!-- Manage Versions Modal -->
+<div class="modal-backdrop" id="versionsModal">
+  <div class="modal" style="width:460px;">
+    <div class="modal-head">
+      <h3>Saved Versions</h3>
+      <button class="btn small" id="btnCloseVersionsModal">✕</button>
+    </div>
+    <p class="hint">Switch, rename, lock/unlock baselines, or delete versions. Locked versions cannot be overwritten by auto-save.</p>
+    <div id="versionsManagerList" class="versions-manager-list"></div>
+    <div class="modal-actions">
+      <button class="btn primary" id="btnVersionsNewSaveAs">+ Save Current As…</button>
+      <button class="btn" id="btnDoneVersionsModal">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- JSON Menu / Export Modal -->
+<div class="modal-backdrop" id="jsonModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Project JSON (Save / Load)</h3>
+      <button class="btn small" id="btnCloseJsonModal">✕</button>
+    </div>
+    <p class="hint">Export the entire floor plan (grid, custom rooms, labels, doors, windows, and measurements) as a portable JSON file, or load a previously saved one.</p>
+    <div class="modal-actions">
+      <button class="btn primary" id="btnDownloadJson">Download .json</button>
+      <button class="btn" id="btnTriggerImportJson">Import .json file…</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
