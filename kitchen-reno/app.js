@@ -16,7 +16,7 @@ import {
   apiPatchVersion,
   apiDeleteVersion,
   apiResetActive,
-} from "./storage.js";
+} from "./storage.js?v=3";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const WALL_CHAR = "#";
@@ -3038,6 +3038,21 @@ function exportPng() {
 
 async function init() {
   const initData = await initStorage();
+  const badge = $("storageBadge");
+  if (badge) {
+    if (initData.mode === "cloud") {
+      badge.textContent = "☁️ D1";
+      badge.className = "pill-storage cloud";
+      badge.title = "Synced to Cloudflare D1";
+    } else if (initData.mode === "server") {
+      badge.textContent = "Local";
+      badge.className = "pill-storage cloud";
+    } else {
+      badge.textContent = "Offline";
+      badge.className = "pill-storage offline";
+      badge.title = "Offline browser localStorage fallback";
+    }
+  }
 
   state.versions = initData.versions || [];
   state.activeVersionId = initData.activeId || null;
