@@ -1,12 +1,15 @@
 /**
- * Unified persistence adapter: uses the Python backend API when available
- * (http://192.168.68.117:8100) and automatically falls back to bundled static
- * data + localStorage when hosted statically (e.g. GitHub Pages).
+ * Unified persistence adapter:
+ * 1. Uses local Python backend API (./api/*) when hosted on LAN (:8100)
+ * 2. Uses Cloudflare Workers + D1 API (CLOUD_API_BASE) when hosted on GitHub Pages
+ * 3. Falls back to bundled static data + localStorage only if both are unreachable
  */
 
+const CLOUD_API_BASE = "https://kitchen-reno-api.antocipm.workers.dev";
 const LS_KEY = "kitchen_floorplan_editor_v1";
 
-let backendMode = "server"; // "server" | "static"
+let backendMode = "server"; // "server" | "cloud" | "static"
+let apiBase = ".";
 let staticBundle = null;
 
 function readLocalStore() {
@@ -34,29 +37,42 @@ function slugify(name) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "plan";
 }
 
-export async function initStorage() {
+async function tryApiBase(base, modeName) {
   try {
-    const verResp = await fetch("./api/versions", { cache: "no-store" });
+    const verResp = await fetch(`${base}/api/versions`, { cache: "no-store" });
     const ct = verResp.headers.get("content-type") || "";
-    if (verResp.ok && ct.includes("application/json")) {
-      backendMode = "server";
-      const [verRes, planRes, origRes] = await Promise.all([
-        verResp.json(),
-        fetch("./api/plan", { cache: "no-store" }).then((r) => r.json()),
-        fetch("./api/original", { cache: "no-store" }).then((r) => r.json()),
-      ]);
-      return {
-        mode: "server",
-        versions: verRes.versions || [],
-        activeId: verRes.activeId,
-        plan: planRes,
-        originalPlan: origRes,
-      };
-    }
-  } catch {
-    // Fall through to static mode
-  }
+    if (!verResp.ok || !ct.includes("application/json")) return null;
+    const verRes = await verResp.json();
+    if (!Array.isArray(verRes.versions) || verRes.versions.length === 0) return null;
 
+    const [planRes, origRes] = await Promise.all([
+      fetch(`${base}/api/plan`, { cache: "no-store" }).then((r) => r.json()),
+      fetch(`${base}/api/original`, { cache: "no-store" }).then((r) => r.json()),
+    ]);
+    backendMode = modeName;
+    apiBase = base;
+    return {
+      mode: modeName,
+      versions: verRes.versions,
+      activeId: verRes.activeId,
+      plan: planRes,
+      originalPlan: origRes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function initStorage() {
+  // 1. Try same-origin local server (e.g. http://192.168.68.117:8100)
+  const local = await tryApiBase(".", "server");
+  if (local) return local;
+
+  // 2. Try Cloudflare Workers + D1 backend (for GitHub Pages)
+  const cloud = await tryApiBase(CLOUD_API_BASE, "cloud");
+  if (cloud) return cloud;
+
+  // 3. Offline static fallback
   backendMode = "static";
   const defaultBundle = await fetch("./static_data/bundle.json").then((r) => r.json());
   const existing = readLocalStore();
@@ -83,8 +99,8 @@ export function getStorageMode() {
 }
 
 export async function apiLoadVersion(id) {
-  if (backendMode === "server") {
-    const res = await fetch(`./api/versions/${encodeURIComponent(id)}`);
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}`, { cache: "no-store" });
     if (!res.ok) throw new Error("Failed to load version");
     return res.json();
   }
@@ -101,8 +117,8 @@ export async function apiLoadVersion(id) {
 }
 
 export async function apiSaveVersion(id, plan) {
-  if (backendMode === "server") {
-    const res = await fetch(`./api/versions/${encodeURIComponent(id)}`, {
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plan }),
@@ -119,8 +135,8 @@ export async function apiSaveVersion(id, plan) {
 }
 
 export async function apiCreateVersion({ name, plan, locked = false }) {
-  if (backendMode === "server") {
-    const res = await fetch("./api/versions", {
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/versions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, plan, locked }),
@@ -138,8 +154,8 @@ export async function apiCreateVersion({ name, plan, locked = false }) {
 }
 
 export async function apiPatchVersion(id, patch) {
-  if (backendMode === "server") {
-    const res = await fetch(`./api/versions/${encodeURIComponent(id)}`, {
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
@@ -156,8 +172,8 @@ export async function apiPatchVersion(id, patch) {
 }
 
 export async function apiDeleteVersion(id) {
-  if (backendMode === "server") {
-    const res = await fetch(`./api/versions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (!res.ok) throw new Error("Failed to delete version");
     return res.json();
   }
@@ -172,8 +188,8 @@ export async function apiDeleteVersion(id) {
 }
 
 export async function apiResetActive() {
-  if (backendMode === "server") {
-    const res = await fetch("./api/reset", { method: "POST" });
+  if (backendMode !== "static") {
+    const res = await fetch(`${apiBase}/api/reset`, { method: "POST" });
     if (!res.ok) throw new Error("Failed to reset");
     return res.json();
   }
