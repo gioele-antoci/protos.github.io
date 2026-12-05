@@ -14,6 +14,7 @@ export const FIXTURE_CATALOG = {
   washer: { label: 'Washer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#DBEAFE" },
   dryer: { label: 'Dryer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#E0E7FF" },
   cabinet: { label: 'Base Cabinet (24"d)', w: 24, h: 12, category: "cabinet", fill: "#FEF3C7" },
+  upper_cabinet: { label: 'Upper Cabinet (12"d)', w: 24, h: 6, category: "upper", fill: "rgba(254, 243, 199, 0.45)" },
   pantry: { label: 'Tall Pantry (24"×24")', w: 12, h: 12, category: "cabinet", fill: "#FDE68A" },
   closet: { label: 'Closet (48"×24")', w: 24, h: 12, category: "cabinet", fill: "#F1F5F9" },
   island: { label: 'Kitchen Island (72"×36")', w: 36, h: 18, category: "cabinet", fill: "#FDE68A" },
@@ -78,6 +79,14 @@ export const FIXTURE_SIZE_PRESETS = {
     [48, 24, '48"×24"'],
     [72, 24, '72"×24"'],
   ],
+  upper_cabinet: [
+    [18, 12, '18"×12"'],
+    [24, 12, '24"×12"'],
+    [30, 12, '30"×12"'],
+    [36, 12, '36"×12"'],
+    [48, 12, '48"×12"'],
+    [72, 12, '72"×12"'],
+  ],
   pantry: [
     [18, 24, '18"×24"'],
     [24, 24, '24"×24"'],
@@ -124,6 +133,12 @@ function fmtDimIn(units, scaleM = 0.05) {
   return `${Number.isInteger(roundedHalf) ? roundedHalf : roundedHalf.toFixed(1)}"`;
 }
 
+export function getFixtureZOrder(kind) {
+  if (kind === "upper_cabinet") return 2;
+  if (kind === "cabinet" || kind === "island") return 0;
+  return 1;
+}
+
 /**
  * Render local-coordinate SVG markup for a placed fixture centered at (0,0).
  */
@@ -151,8 +166,9 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   }
 
   // Base body
+  const bodyDash = fx.kind === "upper_cabinet" ? ' stroke-dasharray="2.2,1.3"' : "";
   parts.push(
-    `<rect x="${(-hw).toFixed(2)}" y="${(-hh).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="0.8" fill="${escapeXml(fill)}" stroke="${stroke}" stroke-width="${selected ? 0.8 : 0.55}"${op}/>`
+    `<rect x="${(-hw).toFixed(2)}" y="${(-hh).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="0.8" fill="${escapeXml(fill)}" stroke="${stroke}" stroke-width="${selected ? 0.8 : 0.55}"${bodyDash}${op}/>`
   );
 
   // Kind-specific CAD details (front is +hh side)
@@ -275,6 +291,10 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     parts.push(
       `<line x1="${(-hw).toFixed(2)}" y1="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`,
       `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.5, Math.min(2.7, minDim * 0.23)).toFixed(2)}" font-weight="600" fill="#78350F">${dimText}</text>`
+    );
+  } else if (fx.kind === "upper_cabinet") {
+    parts.push(
+      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.4, Math.min(2.3, minDim * 0.34)).toFixed(2)}" font-weight="700" fill="#92400E">UPPER ${dimText}</text>`
     );
   } else if (fx.kind === "closet") {
     const frontOff = Math.min(1.3, h * 0.14);
