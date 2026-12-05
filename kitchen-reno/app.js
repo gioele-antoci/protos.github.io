@@ -3,6 +3,12 @@ import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./
 import { renderWallDimsMarkup } from "./wall_dims.js";
 import { FIXTURE_CATALOG, LAYOUT_PRESETS, renderFixtureInnerMarkup } from "./fixtures_svg.js";
 import {
+  ANNOTATION_TAGS,
+  evaluateLayout,
+  renderAnnotationsMarkup,
+  buildAgentFeedbackPacket,
+} from "./annotations_and_eval.js";
+import {
   initStorage,
   apiLoadVersion,
   apiSaveVersion,
@@ -41,6 +47,7 @@ const state = {
   showGhost: false,
   showAreas: true,
   showWallDims: true,
+  showAnnotations: true,
 
   // Tool settings
   wallThickness: 2,
@@ -56,6 +63,9 @@ const state = {
   openingWidth: 17,
   fixtureKind: "fridge",
   fixtureAngle: 0,
+  annotateMode: "pin", // pin | zone
+  annotateTag: "note",
+  lastEval: { valid: true, issues: [], badFixtureIds: new Set(), metrics: {} },
   fillMode: "bucket", // bucket | brush | rect
   fillBrushSize: 4,
   activeZone: "f",
@@ -128,6 +138,7 @@ function takeSnapshot() {
     labels: state.plan.labels,
     openings: state.plan.openings,
     fixtures: state.plan.fixtures || [],
+    annotations: state.plan.annotations || [],
     dimensions: state.plan.dimensions,
   });
 }
@@ -146,6 +157,7 @@ function restoreSnapshot(snapStr) {
   state.plan.labels = snap.labels;
   state.plan.openings = snap.openings;
   state.plan.fixtures = snap.fixtures || [];
+  state.plan.annotations = snap.annotations || [];
   state.plan.dimensions = snap.dimensions;
   state.selected = null;
   renderAll();
@@ -236,6 +248,7 @@ function updateMobileDrawerSummary() {
     enlarge: state.enlargeMode === "push" ? "Enlarge: Push Wall Back" : "Enlarge: Clear Cabinets",
     opening: `Place ${OPENING_CATALOG[state.openingKind]?.label || "Opening"}`,
     fixture: `Place ${FIXTURE_CATALOG[state.fixtureKind]?.label || "Fixture"}`,
+    annotate: state.annotateMode === "pin" ? "Notes: Tap to drop Pin" : "Notes: Drag Zone Box",
     fill: `Room ${state.fillMode}: ${state.plan?.rooms?.[state.activeZone]?.name || "Outside"}`,
     label: "Add Room Label",
     measure: "Tape Measure",
@@ -343,12 +356,19 @@ function renderQuickSelectionBar() {
     bar.hidden = false;
     bar.innerHTML = `
       <span class="quick-sel-title">${escapeXml(FIXTURE_CATALOG[fx.kind]?.label || fx.kind)}</span>
+      <button class="btn small ${fx.locked ? "locked-active" : ""}" id="qsFxLock" title="Lock fixture position for AI iterations">${fx.locked ? "🔒 Locked" : "🔓 Lock"}</button>
       <button class="btn small" id="qsFxRot90">↻ 90°</button>
       <button class="btn small" id="qsFxDup">Copy</button>
       ${fx.kind === "island" ? `<button class="btn small" id="qsFxClear">${fx.showClearance ? "Hide 36\"" : "36\" Guide"}</button>` : ""}
       <button class="btn small primary" id="qsFxMore">Size</button>
       <button class="btn small danger-outline" id="qsDel">🗑</button>
     `;
+    $("qsFxLock").addEventListener("click", () => {
+      pushUndo();
+      fx.locked = !fx.locked;
+      renderAll();
+      showToast(fx.locked ? "Fixture locked (AI won't move it)" : "Fixture unlocked");
+    });
     $("qsFxRot90").addEventListener("click", () => {
       pushUndo();
       fx.angle = ((fx.angle || 0) + 90) % 360;
@@ -371,6 +391,36 @@ function renderQuickSelectionBar() {
       setDrawerOpen(true);
     });
     $("qsDel").addEventListener("click", () => deleteItem("fixture", fx.id));
+    return;
+  }
+
+  if (state.selected.type === "annotation") {
+    const ann = (state.plan.annotations || []).find((a) => a.id === state.selected.id);
+    if (!ann) {
+      bar.hidden = true;
+      return;
+    }
+    const tag = ANNOTATION_TAGS[ann.tag] || ANNOTATION_TAGS.note;
+    bar.hidden = false;
+    bar.innerHTML = `
+      <span class="quick-sel-title">${tag.icon} ${escapeXml(ann.text || tag.label)}</span>
+      <button class="btn small" id="qsAnnEdit">Edit</button>
+      <button class="btn small" id="qsAnnResolve">${ann.resolved ? "Reopen" : "✓ Resolve"}</button>
+      <button class="btn small danger-outline" id="qsDel">🗑</button>
+    `;
+    $("qsAnnEdit").addEventListener("click", () => {
+      const next = prompt("Edit annotation note:", ann.text || "");
+      if (next === null) return;
+      pushUndo();
+      ann.text = next.trim();
+      renderAll();
+    });
+    $("qsAnnResolve").addEventListener("click", () => {
+      pushUndo();
+      ann.resolved = !ann.resolved;
+      renderAll();
+    });
+    $("qsDel").addEventListener("click", () => deleteItem("annotation", ann.id));
     return;
   }
 
@@ -402,15 +452,131 @@ function renderWallDims() {
   layer.innerHTML = renderWallDimsMarkup(state.grid, state.width, state.height, state.scaleM, state.unitMode);
 }
 
+function renderAnnotations() {
+  const layer = $("annotationsLayer");
+  if (!layer) return;
+  if (!state.showAnnotations) {
+    layer.innerHTML = "";
+    layer.style.display = "none";
+    return;
+  }
+  layer.style.display = "block";
+  const selId = state.selected?.type === "annotation" ? state.selected.id : null;
+  layer.innerHTML = renderAnnotationsMarkup(state.plan.annotations || [], selId);
+}
+
+function renderFeedbackCard() {
+  const sum = $("layoutCheckSummary");
+  const issuesList = $("layoutIssuesList");
+  const annList = $("annotationsList");
+  if (!sum || !issuesList || !annList) return;
+
+  const ev = state.lastEval;
+  const errs = ev.issues.filter((i) => i.severity === "error");
+  const warns = ev.issues.filter((i) => i.severity === "warn");
+
+  let pills = "";
+  if (ev.metrics.fixtureCount === 0) {
+    pills += `<span class="check-pill info">No appliances placed</span>`;
+  } else if (errs.length === 0 && warns.length === 0) {
+    pills += `<span class="check-pill ok">✓ Clearances OK</span>`;
+  } else {
+    if (errs.length) pills += `<span class="check-pill err">✕ ${errs.length} collision${errs.length > 1 ? "s" : ""}</span>`;
+    if (warns.length) pills += `<span class="check-pill warn">⚠ ${warns.length} tight aisle${warns.length > 1 ? "s" : ""}</span>`;
+  }
+  if (ev.metrics.workTriangleIn) {
+    const ft = (ev.metrics.workTriangleIn / 12).toFixed(1);
+    const triOk = ev.metrics.workTriangleIn >= 144 && ev.metrics.workTriangleIn <= 312;
+    pills += `<span class="check-pill ${triOk ? "info" : "warn"}">△ Triangle: ${ev.metrics.workTriangleIn}" (${ft}')</span>`;
+  }
+  if (ev.metrics.counterLinearIn > 0) {
+    pills += `<span class="check-pill info">Counter: ${ev.metrics.counterLinearIn}"</span>`;
+  }
+  sum.innerHTML = pills;
+
+  issuesList.innerHTML = "";
+  for (const iss of ev.issues) {
+    const row = document.createElement("div");
+    row.className = "issue-row" + (iss.severity === "warn" ? " warn" : "");
+    row.textContent = (iss.severity === "warn" ? "⚠ " : "✕ ") + iss.message;
+    if (iss.fixtureId) {
+      row.addEventListener("click", () => {
+        state.selected = { type: "fixture", id: iss.fixtureId };
+        setTool("select");
+      });
+    }
+    issuesList.appendChild(row);
+  }
+
+  annList.innerHTML = "";
+  const anns = state.plan.annotations || [];
+  if (!anns.length) {
+    annList.innerHTML = `<div class="hint" style="margin:0;">Use <b>Notes (N)</b> to drop feedback pins or Keep-Clear zones for the next AI iteration.</div>`;
+    return;
+  }
+  for (const ann of anns) {
+    const tag = ANNOTATION_TAGS[ann.tag] || ANNOTATION_TAGS.note;
+    const isSel = state.selected?.type === "annotation" && state.selected.id === ann.id;
+    const div = document.createElement("div");
+    div.className = "item-row" + (isSel ? " selected" : "");
+    if (ann.resolved) div.style.opacity = "0.55";
+
+    const span = document.createElement("span");
+    span.textContent = `${tag.icon} ${ann.text || tag.label}${ann.resolved ? " ✓" : ""}`;
+
+    const btns = document.createElement("div");
+    btns.className = "row";
+    btns.style.gap = "4px";
+
+    const resBtn = document.createElement("button");
+    resBtn.className = "btn small";
+    resBtn.textContent = ann.resolved ? "↺" : "✓";
+    resBtn.title = ann.resolved ? "Reopen note" : "Mark resolved";
+    resBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      pushUndo();
+      ann.resolved = !ann.resolved;
+      renderAll();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "btn small danger-outline";
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteItem("annotation", ann.id);
+    });
+
+    div.addEventListener("click", () => {
+      state.selected = { type: "annotation", id: ann.id };
+      setTool("select");
+    });
+
+    btns.append(resBtn, delBtn);
+    div.append(span, btns);
+    annList.appendChild(div);
+  }
+}
+
 function renderAll() {
   computeRoomCounts();
+  state.lastEval = evaluateLayout(
+    state.grid,
+    state.width,
+    state.height,
+    state.plan.fixtures || [],
+    state.plan.annotations || [],
+    state.scaleM
+  );
   renderGridLayers();
   renderFixtures();
   renderOpenings();
   renderWallDims();
   renderDimensions();
   renderLabels();
+  renderAnnotations();
   renderSidebar();
+  renderFeedbackCard();
   renderContextPanel();
   renderQuickSelectionBar();
   updateMobileDrawerSummary();
@@ -454,10 +620,15 @@ function renderGhostLayer() {
 function renderFixtures() {
   const layer = $("fixturesLayer");
   if (!layer) return;
+  const badSet = state.lastEval?.badFixtureIds || new Set();
   let html = "";
   for (const fx of state.plan.fixtures || []) {
     const isSel = state.selected?.type === "fixture" && state.selected.id === fx.id;
-    const inner = renderFixtureInnerMarkup(fx, { selected: isSel, scaleM: state.scaleM });
+    const inner = renderFixtureInnerMarkup(fx, {
+      selected: isSel,
+      scaleM: state.scaleM,
+      hasIssue: badSet.has(fx.id),
+    });
     html += `<g class="svg-fixture" data-id="${escapeXml(fx.id)}" transform="translate(${fx.x.toFixed(2)},${fx.y.toFixed(2)}) rotate(${fx.angle || 0})" pointer-events="all">${inner}</g>`;
   }
   layer.innerHTML = html;
@@ -840,6 +1011,10 @@ function renderContextPanel() {
             <button class="btn small" id="inspFxDup">Duplicate</button>
             <button class="btn small danger-outline" id="inspFxDel">Delete</button>
           </div>
+          <label class="toggle-chip" style="margin-bottom:6px;">
+            <input type="checkbox" id="inspFxLock" ${fx.locked ? "checked" : ""} />
+            <span>🔒 Lock fixture (keep fixed in AI iterations)</span>
+          </label>
           <label class="toggle-chip">
             <input type="checkbox" id="inspFxClearance" ${fx.showClearance ? "checked" : ""} />
             <span>Show 36" (90 cm) clearance guide</span>
@@ -879,12 +1054,60 @@ function renderContextPanel() {
           state.selected = { type: "fixture", id: copy.id };
           renderAll();
         });
+        $("inspFxLock").addEventListener("change", (e) => {
+          pushUndo();
+          fx.locked = e.target.checked;
+          renderAll();
+        });
         $("inspFxClearance").addEventListener("change", (e) => {
           pushUndo();
           fx.showClearance = e.target.checked;
           renderAll();
         });
         $("inspFxDel").addEventListener("click", () => deleteItem("fixture", fx.id));
+        return;
+      }
+    }
+
+    if (state.selected.type === "annotation") {
+      const ann = (state.plan.annotations || []).find((a) => a.id === state.selected.id);
+      if (ann) {
+        title.textContent = ann.kind === "pin" ? "Edit Pin Note" : "Edit Annotation Zone";
+        body.innerHTML = `
+          <div class="field">
+            <label>Feedback Note</label>
+            <input type="text" id="inspAnnText" value="${escapeXml(ann.text || "")}" placeholder="e.g. Window here — sink should face it" />
+          </div>
+          <div class="field">
+            <label>Category Tag</label>
+            <select id="inspAnnTag">
+              ${Object.entries(ANNOTATION_TAGS).map(([k, v]) => `<option value="${k}" ${ann.tag === k ? "selected" : ""}>${v.icon} ${v.label}</option>`).join("")}
+            </select>
+          </div>
+          <label class="toggle-chip" style="margin-bottom:8px;">
+            <input type="checkbox" id="inspAnnResolved" ${ann.resolved ? "checked" : ""} />
+            <span>Resolved (already addressed)</span>
+          </label>
+          <div class="row">
+            <button class="btn small danger-outline" id="inspAnnDel">Delete Note</button>
+          </div>
+        `;
+        $("inspAnnText").addEventListener("change", (e) => {
+          pushUndo();
+          ann.text = e.target.value.trim();
+          renderAll();
+        });
+        $("inspAnnTag").addEventListener("change", (e) => {
+          pushUndo();
+          ann.tag = e.target.value;
+          renderAll();
+        });
+        $("inspAnnResolved").addEventListener("change", (e) => {
+          pushUndo();
+          ann.resolved = e.target.checked;
+          renderAll();
+        });
+        $("inspAnnDel").addEventListener("click", () => deleteItem("annotation", ann.id));
         return;
       }
     }
@@ -1088,6 +1311,44 @@ function renderContextPanel() {
       renderAll();
       showToast("Cleared appliances & cabinets");
     });
+  } else if (state.tool === "annotate") {
+    title.textContent = "Spatial Notes for AI Feedback";
+    body.innerHTML = `
+      <div class="field">
+        <label>Annotation Mode</label>
+        <div class="btn-grid">
+          <button class="btn-option ${state.annotateMode === "pin" ? "active" : ""}" data-am="pin">📌 Pin Note (Tap)</button>
+          <button class="btn-option ${state.annotateMode === "zone" ? "active" : ""}" data-am="zone">▭ Zone Box (Drag)</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Tag</label>
+        <div class="btn-grid">
+          ${Object.entries(ANNOTATION_TAGS).map(([k, v]) => `<button class="btn-option ${state.annotateTag === k ? "active" : ""}" data-at="${k}">${v.icon} ${v.label}</button>`).join("")}
+        </div>
+      </div>
+      <p class="hint" style="margin:0;">
+        ${state.annotateMode === "pin"
+          ? "Tap anywhere on the floor plan to drop a feedback pin, or drag existing pins to move them."
+          : "Drag a rectangle to mark a Keep-Clear zone, Plumbing wall, Window, or Preferred area."}
+      </p>
+    `;
+    body.querySelectorAll("[data-am]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.annotateMode = btn.dataset.am;
+        if (state.annotateMode === "zone" && state.annotateTag === "note") {
+          state.annotateTag = "keep_clear";
+        }
+        renderContextPanel();
+        updateMobileDrawerSummary();
+      })
+    );
+    body.querySelectorAll("[data-at]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.annotateTag = btn.dataset.at;
+        renderContextPanel();
+      })
+    );
   } else if (state.tool === "opening") {
     title.textContent = "Place Door or Window";
     body.innerHTML = `
@@ -1584,6 +1845,7 @@ function setTool(tool) {
     enlarge: "Drag from inside a room outward to clear cabinets & push the wall back",
     opening: "Hover over a wall to snap, then click to place · Hold Shift for free placement",
     fixture: "Click to place appliance/cabinet, or pick a Layout Preset in the panel",
+    annotate: "Tap to drop a feedback Pin Note, or switch to Zone Box and drag to mark Keep-Clear / Plumbing areas",
     fill: "Click inside a room to flood-fill, or switch to Brush/Rectangle",
     label: "Click anywhere to place a new room label",
     measure: "Click start and end points to measure distance · Esc to cancel",
@@ -1602,6 +1864,8 @@ function deleteItem(type, id) {
     state.plan.openings = state.plan.openings.filter((o) => o.id !== id);
   } else if (type === "fixture") {
     state.plan.fixtures = (state.plan.fixtures || []).filter((f) => f.id !== id);
+  } else if (type === "annotation") {
+    state.plan.annotations = (state.plan.annotations || []).filter((a) => a.id !== id);
   } else if (type === "label") {
     state.plan.labels = state.plan.labels.filter((l) => l.id !== id);
   } else if (type === "dim") {
@@ -1759,6 +2023,26 @@ function setupViewportEvents() {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const pt = clientToSvg(e.clientX, e.clientY);
 
+    if (state.tool === "select" || state.tool === "annotate") {
+      const annEl = e.target.closest?.(".svg-annotation");
+      if (annEl) {
+        const id = annEl.dataset.id;
+        const ann = (state.plan.annotations || []).find((a) => a.id === id);
+        if (ann) {
+          state.selected = { type: "annotation", id };
+          pushUndo();
+          if (ann.kind === "pin") {
+            state.drag = { mode: "move-ann-pin", ann, offsetX: pt.x - ann.x, offsetY: pt.y - ann.y, pushedUndo: true };
+          } else {
+            state.drag = { mode: "move-ann-zone", ann, startPt: pt, orig: { x1: ann.x1, y1: ann.y1, x2: ann.x2, y2: ann.y2 }, pushedUndo: true };
+          }
+          vp.setPointerCapture(e.pointerId);
+          renderAll();
+          return;
+        }
+      }
+    }
+
     if (state.tool === "select" || state.tool === "label") {
       const resizeEl = e.target.closest?.(".svg-label-resize");
       if (resizeEl) {
@@ -1810,6 +2094,11 @@ function setupViewportEvents() {
         const fx = (state.plan.fixtures || []).find((f) => f.id === id);
         if (fx) {
           state.selected = { type: "fixture", id };
+          if (fx.locked) {
+            renderAll();
+            showToast("Fixture is locked — tap 🔓 to move");
+            return;
+          }
           pushUndo();
           state.drag = { mode: "move-fixture", fx, offsetX: pt.x - fx.x, offsetY: pt.y - fx.y, pushedUndo: true };
           vp.setPointerCapture(e.pointerId);
@@ -1865,6 +2154,32 @@ function setupViewportEvents() {
 
     if (state.tool === "enlarge") {
       state.drag = { mode: "enlarge", x1: Math.round(pt.x), y1: Math.round(pt.y), x2: Math.round(pt.x), y2: Math.round(pt.y) };
+      vp.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (state.tool === "annotate") {
+      if (state.annotateMode === "pin") {
+        const tag = ANNOTATION_TAGS[state.annotateTag] || ANNOTATION_TAGS.note;
+        const text = prompt(`Spatial feedback note (${tag.label}):`, "");
+        if (text === null) return;
+        pushUndo();
+        if (!state.plan.annotations) state.plan.annotations = [];
+        const ann = {
+          id: uid("ann"),
+          kind: "pin",
+          tag: state.annotateTag,
+          x: Math.round(pt.x),
+          y: Math.round(pt.y),
+          text: text.trim() || tag.label,
+          resolved: false,
+        };
+        state.plan.annotations.push(ann);
+        state.selected = { type: "annotation", id: ann.id };
+        renderAll();
+        return;
+      }
+      state.drag = { mode: "draw-zone", x1: Math.round(pt.x), y1: Math.round(pt.y), x2: Math.round(pt.x), y2: Math.round(pt.y) };
       vp.setPointerCapture(e.pointerId);
       return;
     }
@@ -2029,6 +2344,36 @@ function setupViewportEvents() {
       state.panX = d.startPanX + (e.clientX - d.startClientX);
       state.panY = d.startPanY + (e.clientY - d.startClientY);
       updateStageTransform();
+      return;
+    }
+
+    if (d.mode === "move-ann-pin") {
+      d.ann.x = Math.max(4, Math.min(state.width - 4, Math.round(pt.x - d.offsetX)));
+      d.ann.y = Math.max(4, Math.min(state.height - 4, Math.round(pt.y - d.offsetY)));
+      renderAnnotations();
+      return;
+    }
+
+    if (d.mode === "move-ann-zone") {
+      const dx = Math.round(pt.x - d.startPt.x);
+      const dy = Math.round(pt.y - d.startPt.y);
+      d.ann.x1 = d.orig.x1 + dx;
+      d.ann.y1 = d.orig.y1 + dy;
+      d.ann.x2 = d.orig.x2 + dx;
+      d.ann.y2 = d.orig.y2 + dy;
+      renderAnnotations();
+      return;
+    }
+
+    if (d.mode === "draw-zone") {
+      d.x2 = Math.round(pt.x);
+      d.y2 = Math.round(pt.y);
+      const tag = ANNOTATION_TAGS[state.annotateTag] || ANNOTATION_TAGS.keep_clear;
+      const rx = Math.min(d.x1, d.x2);
+      const ry = Math.min(d.y1, d.y2);
+      const rw = Math.abs(d.x2 - d.x1);
+      const rh = Math.abs(d.y2 - d.y1);
+      $("previewLayer").innerHTML = `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="1.2" fill="${tag.bg}" stroke="${tag.color}" stroke-width="0.65" stroke-dasharray="2.4,1.4"/>`;
       return;
     }
 
@@ -2233,12 +2578,37 @@ function setupViewportEvents() {
         }
       }
       renderAll();
+    } else if (d.mode === "draw-zone") {
+      if (Math.abs(d.x2 - d.x1) >= 3 && Math.abs(d.y2 - d.y1) >= 3) {
+        const tag = ANNOTATION_TAGS[state.annotateTag] || ANNOTATION_TAGS.keep_clear;
+        const text = prompt(`Zone note (${tag.label}, optional):`, tag.label);
+        if (text !== null) {
+          pushUndo();
+          if (!state.plan.annotations) state.plan.annotations = [];
+          const ann = {
+            id: uid("ann"),
+            kind: "zone",
+            tag: state.annotateTag,
+            x1: Math.min(d.x1, d.x2),
+            y1: Math.min(d.y1, d.y2),
+            x2: Math.max(d.x1, d.x2),
+            y2: Math.max(d.y1, d.y2),
+            text: text.trim() || tag.label,
+            resolved: false,
+          };
+          state.plan.annotations.push(ann);
+          state.selected = { type: "annotation", id: ann.id };
+          renderAll();
+        }
+      }
     } else if (
       d.mode === "move-opening" ||
       d.mode === "move-label" ||
       d.mode === "resize-label" ||
       d.mode === "move-fixture" ||
-      d.mode === "resize-fixture"
+      d.mode === "resize-fixture" ||
+      d.mode === "move-ann-pin" ||
+      d.mode === "move-ann-zone"
     ) {
       renderAll();
     }
@@ -2331,7 +2701,7 @@ function setupKeyboard() {
       return;
     }
 
-    const map = { v: "select", w: "wall", x: "demolish", e: "enlarge", d: "opening", a: "fixture", b: "fill", l: "label", m: "measure", h: "pan" };
+    const map = { v: "select", w: "wall", x: "demolish", e: "enlarge", d: "opening", a: "fixture", n: "annotate", b: "fill", l: "label", m: "measure", h: "pan" };
     const t = map[e.key.toLowerCase()];
     if (t) setTool(t);
   });
@@ -2355,6 +2725,7 @@ function buildExportSvgString() {
   const wallDimsHtml = state.showWallDims ? $("wallDimsLayer").innerHTML : "";
   const dimsHtml = $("dimensionsLayer").innerHTML;
   const labelsHtml = $("labelsLayer").innerHTML;
+  const annHtml = state.showAnnotations ? ($("annotationsLayer")?.innerHTML || "") : "";
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${state.width} ${state.height}" data-scale-m-per-unit="${state.scaleM}">
@@ -2367,6 +2738,7 @@ function buildExportSvgString() {
   ${wallDimsHtml ? `<g id="wallDims">${wallDimsHtml}</g>` : ""}
   <g id="dimensions">${dimsHtml}</g>
   <g id="labels">${labelsHtml}</g>
+  ${annHtml ? `<g id="annotations">${annHtml}</g>` : ""}
 </svg>`;
 }
 
@@ -2431,6 +2803,7 @@ function applyLoadedPlan(planObj) {
   state._ready = false;
   state.plan = planObj;
   if (!state.plan.fixtures) state.plan.fixtures = [];
+  if (!state.plan.annotations) state.plan.annotations = [];
   state.width = planObj.width || state.width;
   state.height = planObj.height || state.height;
   state.scaleM = planObj.scale_m_per_unit || state.scaleM;
@@ -2670,6 +3043,7 @@ async function init() {
   state.activeVersionId = initData.activeId || null;
   state.plan = initData.plan;
   if (!state.plan.fixtures) state.plan.fixtures = [];
+  if (!state.plan.annotations) state.plan.annotations = [];
   state.originalPlan = initData.originalPlan;
   state.width = state.plan.width;
   state.height = state.plan.height;
@@ -2738,6 +3112,21 @@ async function init() {
   $("chkWallDims").addEventListener("change", (e) => {
     state.showWallDims = e.target.checked;
     renderWallDims();
+  });
+  $("chkAnnotations").addEventListener("change", (e) => {
+    state.showAnnotations = e.target.checked;
+    renderAnnotations();
+  });
+  $("btnCopyAiFeedback").addEventListener("click", async () => {
+    const packet = buildAgentFeedbackPacket(state.plan, getActiveVersion(), state.lastEval);
+    const jsonText = JSON.stringify(packet, null, 2);
+    try {
+      await navigator.clipboard.writeText(jsonText);
+      showToast("Copied AI feedback JSON to clipboard");
+    } catch {
+      downloadBlob(new Blob([jsonText], { type: "application/json" }), "kitchen_ai_feedback.json");
+      showToast("Downloaded kitchen_ai_feedback.json");
+    }
   });
   $("unitMode").addEventListener("change", (e) => {
     state.unitMode = e.target.value;
