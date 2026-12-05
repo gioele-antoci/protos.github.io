@@ -73,6 +73,26 @@ html, body {
   border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
+.pill-storage {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pill-storage.cloud {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.pill-storage.offline {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
 .toolbar-group {
   display: flex;
   align-items: center;
