@@ -39,6 +39,7 @@
         <label class="toggle-chip"><input type="checkbox" id="chkGhost" /><span>Original Walls</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkShowAreas" checked /><span>Room Areas</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkWallDims" checked /><span>Wall Dims</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="chkAnnotations" checked /><span>Notes</span></label>
         <select id="unitMode" class="select-compact" title="Measurement Units">
           <option value="both">m + ft/in</option>
           <option value="metric">Metric (m / m²)</option>
@@ -91,6 +92,11 @@
         <span class="tool-label">Kitchen</span>
         <kbd>A</kbd>
       </button>
+      <button class="tool-btn" data-tool="annotate" title="Spatial Notes &amp; Keep-Clear Zones for AI Feedback (N)">
+        <span class="tool-icon">📌</span>
+        <span class="tool-label">Notes</span>
+        <kbd>N</kbd>
+      </button>
       <button class="tool-btn" data-tool="fill" title="Fill / Paint Room Zone (B)">
         <span class="tool-icon">◧</span>
         <span class="tool-label">Room</span>
@@ -135,6 +141,7 @@
         <g id="wallDimsLayer" pointer-events="none"></g>
         <g id="dimensionsLayer"></g>
         <g id="labelsLayer"></g>
+        <g id="annotationsLayer"></g>
         <g id="previewLayer" pointer-events="none"></g>
       </svg>
 
@@ -172,6 +179,16 @@
         <section class="card" id="contextCard">
           <h3 id="contextTitle">Tool Options</h3>
           <div id="contextBody"></div>
+        </section>
+
+        <section class="card" id="feedbackCard">
+          <div class="card-head">
+            <h3>Layout Check &amp; AI Notes</h3>
+            <button class="btn small primary" id="btnCopyAiFeedback" title="Copy open notes, locked fixtures &amp; geometry check for AI">Copy AI JSON</button>
+          </div>
+          <div id="layoutCheckSummary" class="check-summary"></div>
+          <div id="layoutIssuesList" class="items-list" style="margin-bottom:6px;"></div>
+          <div id="annotationsList" class="items-list"></div>
         </section>
 
         <section class="card">
