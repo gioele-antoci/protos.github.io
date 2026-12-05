@@ -31,14 +31,14 @@ function fmtDimIn(units, scaleM = 0.05) {
 /**
  * Render local-coordinate SVG markup for a placed fixture centered at (0,0).
  */
-export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05 } = {}) {
+export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05, hasIssue = false } = {}) {
   const meta = FIXTURE_CATALOG[fx.kind] || FIXTURE_CATALOG.cabinet;
   const w = fx.w || meta.w;
   const h = fx.h || meta.h;
   const hw = w / 2;
   const hh = h / 2;
   const fill = fx.fill || meta.fill;
-  const stroke = selected ? "#2563EB" : "#334155";
+  const stroke = hasIssue ? "#EF4444" : selected ? "#2563EB" : "#334155";
   const op = ghost ? ' opacity="0.62"' : "";
   const parts = [];
 
@@ -122,14 +122,31 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     );
   }
 
+  if (hasIssue && !ghost) {
+    parts.push(
+      `<rect x="${(-hw - 0.8).toFixed(2)}" y="${(-hh - 0.8).toFixed(2)}" width="${(w + 1.6).toFixed(2)}" height="${(h + 1.6).toFixed(2)}" fill="rgba(239,68,68,0.12)" stroke="#EF4444" stroke-width="0.7" stroke-dasharray="1.8,1"/>`
+    );
+  }
+
+  if (fx.locked && !ghost) {
+    parts.push(
+      `<circle cx="${(-hw + 2.2).toFixed(2)}" cy="${(-hh + 2.2).toFixed(2)}" r="2.1" fill="#F59E0B" stroke="#0F172A" stroke-width="0.35"/>`,
+      `<text x="${(-hw + 2.2).toFixed(2)}" y="${(-hh + 3.1).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="2.4">🔒</text>`
+    );
+  }
+
   if (selected && !ghost) {
     parts.push(
-      `<rect x="${(-hw - 1.2).toFixed(2)}" y="${(-hh - 1.2).toFixed(2)}" width="${(w + 2.4).toFixed(2)}" height="${(h + 2.4).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="0.6" stroke-dasharray="2,1.2"/>`,
-      `<g class="svg-fixture-resize" data-id="${escapeXml(fx.id)}" transform="translate(${(hw + 1.2).toFixed(2)},${(hh + 1.2).toFixed(2)})">`,
-      `<circle cx="0" cy="0" r="3.2" fill="transparent"/>`,
-      `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`,
-      `</g>`
+      `<rect x="${(-hw - 1.2).toFixed(2)}" y="${(-hh - 1.2).toFixed(2)}" width="${(w + 2.4).toFixed(2)}" height="${(h + 2.4).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="0.6" stroke-dasharray="2,1.2"/>`
     );
+    if (!fx.locked) {
+      parts.push(
+        `<g class="svg-fixture-resize" data-id="${escapeXml(fx.id)}" transform="translate(${(hw + 1.2).toFixed(2)},${(hh + 1.2).toFixed(2)})">`,
+        `<circle cx="0" cy="0" r="3.2" fill="transparent"/>`,
+        `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`,
+        `</g>`
+      );
+    }
   }
 
   return parts.join("");
