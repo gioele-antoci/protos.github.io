@@ -39,15 +39,16 @@ function slugify(name) {
 
 async function tryApiBase(base, modeName) {
   try {
-    const verResp = await fetch(`${base}/api/versions`, { cache: "no-store" });
+    const bust = `t=${Date.now()}`;
+    const verResp = await fetch(`${base}/api/versions?${bust}`);
     const ct = verResp.headers.get("content-type") || "";
     if (!verResp.ok || !ct.includes("application/json")) return null;
     const verRes = await verResp.json();
     if (!Array.isArray(verRes.versions) || verRes.versions.length === 0) return null;
 
     const [planRes, origRes] = await Promise.all([
-      fetch(`${base}/api/plan`, { cache: "no-store" }).then((r) => r.json()),
-      fetch(`${base}/api/original`, { cache: "no-store" }).then((r) => r.json()),
+      fetch(`${base}/api/plan?${bust}`).then((r) => r.json()),
+      fetch(`${base}/api/original?${bust}`).then((r) => r.json()),
     ]);
     backendMode = modeName;
     apiBase = base;
@@ -64,11 +65,15 @@ async function tryApiBase(base, modeName) {
 }
 
 export async function initStorage() {
-  // 1. Try same-origin local server (e.g. http://192.168.68.117:8100)
-  const local = await tryApiBase(".", "server");
-  if (local) return local;
+  const isGhPages = typeof location !== "undefined" && location.hostname.endsWith("github.io");
 
-  // 2. Try Cloudflare Workers + D1 backend (for GitHub Pages)
+  // 1. On non-GitHub-Pages hosts, try same-origin local server first
+  if (!isGhPages) {
+    const local = await tryApiBase(".", "server");
+    if (local) return local;
+  }
+
+  // 2. Connect to Cloudflare Workers + D1 backend
   const cloud = await tryApiBase(CLOUD_API_BASE, "cloud");
   if (cloud) return cloud;
 
@@ -100,7 +105,7 @@ export function getStorageMode() {
 
 export async function apiLoadVersion(id) {
   if (backendMode !== "static") {
-    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}`, { cache: "no-store" });
+    const res = await fetch(`${apiBase}/api/versions/${encodeURIComponent(id)}?t=${Date.now()}`);
     if (!res.ok) throw new Error("Failed to load version");
     return res.json();
   }
