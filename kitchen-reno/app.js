@@ -1,13 +1,14 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=10";
+import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=15";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
-} from "./annotations_and_eval.js?v=10";
+} from "./annotations_and_eval.js?v=15";
+import { init3DViewer, open3DView, sync3DIfOpen } from "./viewer3d.js?v=11";
 import {
   initStorage,
   apiLoadVersion,
@@ -29,6 +30,19 @@ const EXTRA_COLORS = [
   "#DCFCE7", "#FFEDD5", "#F3E8FF", "#E2E8F0",
 ];
 
+function loadBoolPref(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === "true") return true;
+    if (v === "false") return false;
+  } catch {}
+  return fallback;
+}
+
+function saveBoolPref(key, val) {
+  try { localStorage.setItem(key, String(Boolean(val))); } catch {}
+}
+
 const state = {
   plan: null,
   originalPlan: null,
@@ -48,8 +62,9 @@ const state = {
   unitMode: "both",
   showGrid: true,
   showGhost: false,
-  showAreas: true,
-  showWallDims: true,
+  showAreas: loadBoolPref("fp_show_areas", true),
+  showWallDims: loadBoolPref("fp_show_wall_dims", true),
+  showFixtureDims: loadBoolPref("fp_show_fixture_dims", true),
   showAnnotations: true,
 
   // Tool settings
@@ -64,8 +79,10 @@ const state = {
   enlargeZone: "auto", // auto | roomId
   openingKind: "door_single",
   openingWidth: 17,
+  openingAngleOffset: 0,
   fixtureKind: "fridge",
   fixtureAngle: 0,
+  lastHoverPt: null,
   annotateMode: "pin", // pin | zone
   annotateTag: "note",
   lastEval: { valid: true, issues: [], badFixtureIds: new Set(), metrics: {} },
@@ -76,7 +93,8 @@ const state = {
   measureOrtho: false,
 
   // Selection
-  selected: null, // { type: 'opening'|'label'|'dim', id: string }
+  selected: null, // { type: 'opening'|'label'|'dim'|'fixture'|'annotation', id: string }
+  clipboard: null, // { type, data, pasteCount }
 
   // Viewport transform
   zoom: 2.2,
@@ -87,6 +105,7 @@ const state = {
   // Interaction
   drag: null,
   measureStart: null,
+  measureEnd: null,
   hoverPos: null,
   shiftHeld: false,
 
@@ -465,7 +484,11 @@ function renderAnnotations() {
   }
   layer.style.display = "block";
   const selId = state.selected?.type === "annotation" ? state.selected.id : null;
-  layer.innerHTML = renderAnnotationsMarkup(state.plan.annotations || [], selId);
+  layer.innerHTML = renderAnnotationsMarkup(state.plan.annotations || [], selId, {
+    grid: state.grid,
+    width: state.width,
+    height: state.height,
+  });
 }
 
 function renderFeedbackCard() {
@@ -562,6 +585,7 @@ function renderFeedbackCard() {
 }
 
 function renderAll() {
+  sync3DIfOpen();
   computeRoomCounts();
   state.lastEval = evaluateLayout(
     state.grid,
@@ -635,6 +659,7 @@ function renderFixtures() {
       selected: isSel,
       scaleM: state.scaleM,
       hasIssue: badSet.has(fx.id),
+      showDims: state.showFixtureDims,
     });
     html += `<g class="svg-fixture" data-id="${escapeXml(fx.id)}" transform="translate(${fx.x.toFixed(2)},${fx.y.toFixed(2)}) rotate(${fx.angle || 0})" pointer-events="all">${inner}</g>`;
   }
@@ -1565,7 +1590,7 @@ function renderContextPanel() {
         <input type="checkbox" id="optMeasureOrtho" ${state.measureOrtho ? "checked" : ""} />
         <span>Lock Horizontal / Vertical (Shift)</span>
       </label>
-      <p class="hint" style="margin:0;">Click Point A, move cursor, then click Point B to drop a persistent measurement. Press Esc to cancel.</p>
+      <p class="hint" style="margin:0;">Ephemeral tape measure: click Point A, move cursor, then click Point B to freeze the reading. Clears on next click, Esc, or tool change.</p>
     `;
     $("optMeasureOrtho").addEventListener("change", (e) => (state.measureOrtho = e.target.checked));
   } else if (state.tool === "pan") {
@@ -1968,7 +1993,9 @@ function snapToWallVertex(pt) {
 function setTool(tool) {
   state.tool = tool;
   state.measureStart = null;
+  state.measureEnd = null;
   state.drag = null;
+  if (tool === "opening") state.openingAngleOffset = 0;
   $("previewLayer").innerHTML = "";
   document.querySelectorAll(".tool-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tool === tool);
@@ -1980,12 +2007,12 @@ function setTool(tool) {
     wall: "Click and drag to draw a wall · Hold Shift for free angle",
     demolish: "Drag a box (or line/brush) over walls to remove them",
     enlarge: "Drag from inside a room outward to clear cabinets & push the wall back",
-    opening: "Hover over a wall to snap, then click to place · Hold Shift for free placement",
-    fixture: "Click to place appliance/cabinet, or pick a Layout Preset in the panel",
+    opening: "Hover over a wall to snap, click to place · Press R to rotate · Hold Shift for free placement",
+    fixture: "Click to place appliance/cabinet · Press R to rotate · Hold Shift to bypass snap",
     annotate: "Tap to drop a feedback Pin Note, or switch to Zone Box and drag to mark Keep-Clear / Plumbing areas",
     fill: "Click inside a room to flood-fill, or switch to Brush/Rectangle",
     label: "Click anywhere to place a new room label",
-    measure: "Click start and end points to measure distance · Esc to cancel",
+    measure: "Click Point A → Point B for an ephemeral measurement · Esc or tool switch to clear",
     pan: "Drag to pan · Scroll wheel or pinch to zoom",
   };
   $("toolHint").textContent = hints[tool] || "";
@@ -2028,7 +2055,226 @@ function drawLiveDimensionPill(x1, y1, x2, y2, color = "#2563EB") {
   `;
 }
 
+function getFixtureHalfExtents(fx) {
+  const a = (((fx.angle || 0) % 180) + 180) % 180;
+  const swapped = Math.abs(a - 90) < 45;
+  return {
+    hw: (swapped ? fx.h : fx.w) / 2,
+    hh: (swapped ? fx.w : fx.h) / 2,
+  };
+}
+
+function getZoomGridSnapDivisor() {
+  // 1u = 5 cm (~1.97"). Zooming in automatically gives higher-resolution grid snapping.
+  if (state.shiftHeld) return 20; // 0.05u = 2.5 mm
+  const z = state.zoom || 2.2;
+  if (z >= 16) return 20; // 0.05u (2.5 mm / ~0.1")
+  if (z >= 9) return 10;  // 0.10u (5 mm / ~0.2")
+  if (z >= 5) return 4;   // 0.25u (1.25 cm / ~0.5")
+  if (z >= 2.2) return 2; // 0.50u (2.5 cm / ~1.0")
+  return 1;               // 1.00u (5 cm / ~2.0")
+}
+
+function getZoomMagneticTol() {
+  // Keep magnetic pull radius ~9 screen pixels so close-up zooming allows fine placement
+  return Math.max(0.35, Math.min(2.6, 9 / (state.zoom || 2.2)));
+}
+
+function snapFixtureMagnetically(fx, rawX, rawY, excludeId = null) {
+  const SNAP_TOL = getZoomMagneticTol();
+  const NEAR_PERP = 10; // perpendicular proximity window for edge-to-edge/alignment snap
+  const { hw, hh } = getFixtureHalfExtents(fx);
+  const div = getZoomGridSnapDivisor();
+
+  let bestX = { dist: SNAP_TOL + 0.01, val: Math.round(rawX * div) / div, guide: null };
+  let bestY = { dist: SNAP_TOL + 0.01, val: Math.round(rawY * div) / div, guide: null };
+
+  const considerX = (targetCenterX, edgeX, y1, y2, kind) => {
+    const dist = Math.abs(rawX - targetCenterX);
+    if (dist < bestX.dist) {
+      bestX = { dist, val: targetCenterX, guide: { axis: "x", pos: edgeX, a: y1, b: y2, kind } };
+    }
+  };
+  const considerY = (targetCenterY, edgeY, x1, x2, kind) => {
+    const dist = Math.abs(rawY - targetCenterY);
+    if (dist < bestY.dist) {
+      bestY = { dist, val: targetCenterY, guide: { axis: "y", pos: edgeY, a: x1, b: x2, kind } };
+    }
+  };
+
+  // 1. Magnetic snap to other fixtures (butt-joint edges + flush face alignment)
+  const others = state.plan?.fixtures || [];
+  for (const o of others) {
+    if (!o || o.id === excludeId) continue;
+    const { hw: ohw, hh: ohh } = getFixtureHalfExtents(o);
+    const oL = o.x - ohw, oR = o.x + ohw;
+    const oT = o.y - ohh, oB = o.y + ohh;
+
+    const closeY = rawY + hh >= oT - NEAR_PERP && rawY - hh <= oB + NEAR_PERP;
+    const closeX = rawX + hw >= oL - NEAR_PERP && rawX - hw <= oR + NEAR_PERP;
+
+    if (closeY) {
+      const gy1 = Math.min(rawY - hh, oT) - 3;
+      const gy2 = Math.max(rawY + hh, oB) + 3;
+      // Butt-joint flush side-by-side
+      considerX(oR + hw, oR, gy1, gy2, "butt");
+      considerX(oL - hw, oL, gy1, gy2, "butt");
+      // Align left/right edges or centers
+      considerX(oL + hw, oL, gy1, gy2, "align");
+      considerX(oR - hw, oR, gy1, gy2, "align");
+      considerX(o.x, o.x, gy1, gy2, "center");
+    }
+
+    if (closeX) {
+      const gx1 = Math.min(rawX - hw, oL) - 3;
+      const gx2 = Math.max(rawX + hw, oR) + 3;
+      // Butt-joint flush front-to-back
+      considerY(oB + hh, oB, gx1, gx2, "butt");
+      considerY(oT - hh, oT, gx1, gx2, "butt");
+      // Align top/bottom edges or centers
+      considerY(oT + hh, oT, gx1, gx2, "align");
+      considerY(oB - hh, oB, gx1, gx2, "align");
+      considerY(o.y, o.y, gx1, gx2, "center");
+    }
+  }
+
+  // 2. Magnetic snap flush against '#' walls in state.grid
+  const W = state.width, H = state.height, grid = state.grid;
+  const isWallCell = (gx, gy) =>
+    gx >= 0 && gx < W && gy >= 0 && gy < H && grid[gy * W + gx] === WALL_CODE;
+
+  // Check wall faces near left/right edges
+  const ySamples = [rawY - hh * 0.45, rawY, rawY + hh * 0.45];
+  for (let delta = -Math.ceil(SNAP_TOL); delta <= Math.ceil(SNAP_TOL); delta++) {
+    // Wall to the left of my left edge (wall cell at wx, room cell at wx+1 -> face at wx+1)
+    const wxL = Math.floor(rawX - hw) + delta;
+    if (ySamples.some((sy) => isWallCell(wxL, Math.round(sy)) && !isWallCell(wxL + 1, Math.round(sy)))) {
+      considerX(wxL + 1 + hw, wxL + 1, rawY - hh - 4, rawY + hh + 4, "wall");
+    }
+    // Wall to the right of my right edge (room cell at wx-1, wall cell at wx -> face at wx)
+    const wxR = Math.ceil(rawX + hw) + delta;
+    if (ySamples.some((sy) => isWallCell(wxR, Math.round(sy)) && !isWallCell(wxR - 1, Math.round(sy)))) {
+      considerX(wxR - hw, wxR, rawY - hh - 4, rawY + hh + 4, "wall");
+    }
+  }
+
+  // Check wall faces near top/bottom edges
+  const xSamples = [rawX - hw * 0.45, rawX, rawX + hw * 0.45];
+  for (let delta = -Math.ceil(SNAP_TOL); delta <= Math.ceil(SNAP_TOL); delta++) {
+    // Wall above my top edge (wall cell at wy, room cell at wy+1 -> face at wy+1)
+    const wyT = Math.floor(rawY - hh) + delta;
+    if (xSamples.some((sx) => isWallCell(Math.round(sx), wyT) && !isWallCell(Math.round(sx), wyT + 1))) {
+      considerY(wyT + 1 + hh, wyT + 1, rawX - hw - 4, rawX + hw + 4, "wall");
+    }
+    // Wall below my bottom edge (room cell at wy-1, wall cell at wy -> face at wy)
+    const wyB = Math.ceil(rawY + hh) + delta;
+    if (xSamples.some((sx) => isWallCell(Math.round(sx), wyB) && !isWallCell(Math.round(sx), wyB - 1))) {
+      considerY(wyB - hh, wyB, rawX - hw - 4, rawX + hw + 4, "wall");
+    }
+  }
+
+  const guides = [];
+  if (bestX.guide) guides.push(bestX.guide);
+  if (bestY.guide) guides.push(bestY.guide);
+  return { x: bestX.val, y: bestY.val, guides };
+}
+
+function snapResizeCornerMagnetically(fx, rawCX, rawCY, anchorX, anchorY) {
+  const SNAP_TOL = getZoomMagneticTol();
+  const NEAR_PERP = 12;
+  const minX = Math.min(anchorX, rawCX);
+  const maxX = Math.max(anchorX, rawCX);
+  const minY = Math.min(anchorY, rawCY);
+  const maxY = Math.max(anchorY, rawCY);
+
+  let bestX = { dist: SNAP_TOL + 0.01, val: rawCX, snapped: false, guide: null };
+  let bestY = { dist: SNAP_TOL + 0.01, val: rawCY, snapped: false, guide: null };
+
+  const considerX = (edgeX, y1, y2, kind) => {
+    const dist = Math.abs(rawCX - edgeX);
+    if (dist < bestX.dist) {
+      bestX = { dist, val: edgeX, snapped: true, guide: { axis: "x", pos: edgeX, a: y1, b: y2, kind } };
+    }
+  };
+  const considerY = (edgeY, x1, x2, kind) => {
+    const dist = Math.abs(rawCY - edgeY);
+    if (dist < bestY.dist) {
+      bestY = { dist, val: edgeY, snapped: true, guide: { axis: "y", pos: edgeY, a: x1, b: x2, kind } };
+    }
+  };
+
+  // 1. Snap dragged corner edges to neighboring fixtures' edges
+  for (const o of state.plan?.fixtures || []) {
+    if (!o || o.id === fx.id) continue;
+    const { hw: ohw, hh: ohh } = getFixtureHalfExtents(o);
+    const oL = o.x - ohw, oR = o.x + ohw;
+    const oT = o.y - ohh, oB = o.y + ohh;
+
+    if (maxY >= oT - NEAR_PERP && minY <= oB + NEAR_PERP) {
+      const gy1 = Math.min(minY, oT) - 3;
+      const gy2 = Math.max(maxY, oB) + 3;
+      considerX(oL, gy1, gy2, "butt");
+      considerX(oR, gy1, gy2, "butt");
+      considerX(o.x, gy1, gy2, "center");
+    }
+    if (maxX >= oL - NEAR_PERP && minX <= oR + NEAR_PERP) {
+      const gx1 = Math.min(minX, oL) - 3;
+      const gx2 = Math.max(maxX, oR) + 3;
+      considerY(oT, gx1, gx2, "butt");
+      considerY(oB, gx1, gx2, "butt");
+      considerY(o.y, gx1, gx2, "center");
+    }
+  }
+
+  // 2. Snap dragged corner edges flush against '#' wall faces
+  const W = state.width, H = state.height, grid = state.grid;
+  const isWallCell = (gx, gy) =>
+    gx >= 0 && gx < W && gy >= 0 && gy < H && grid[gy * W + gx] === WALL_CODE;
+
+  const ySamples = [minY + (maxY - minY) * 0.25, (minY + maxY) / 2, maxY - (maxY - minY) * 0.25];
+  for (let delta = -Math.ceil(SNAP_TOL); delta <= Math.ceil(SNAP_TOL); delta++) {
+    const wx = Math.round(rawCX) + delta;
+    if (ySamples.some((sy) => isWallCell(wx, Math.round(sy)) && !isWallCell(wx + 1, Math.round(sy)))) {
+      considerX(wx + 1, minY - 4, maxY + 4, "wall");
+    }
+    if (ySamples.some((sy) => isWallCell(wx, Math.round(sy)) && !isWallCell(wx - 1, Math.round(sy)))) {
+      considerX(wx, minY - 4, maxY + 4, "wall");
+    }
+  }
+
+  const xSamples = [minX + (maxX - minX) * 0.25, (minX + maxX) / 2, maxX - (maxX - minX) * 0.25];
+  for (let delta = -Math.ceil(SNAP_TOL); delta <= Math.ceil(SNAP_TOL); delta++) {
+    const wy = Math.round(rawCY) + delta;
+    if (xSamples.some((sx) => isWallCell(Math.round(sx), wy) && !isWallCell(Math.round(sx), wy + 1))) {
+      considerY(wy + 1, minX - 4, maxX + 4, "wall");
+    }
+    if (xSamples.some((sx) => isWallCell(Math.round(sx), wy) && !isWallCell(Math.round(sx), wy - 1))) {
+      considerY(wy, minX - 4, maxX + 4, "wall");
+    }
+  }
+
+  const guides = [];
+  if (bestX.guide) guides.push(bestX.guide);
+  if (bestY.guide) guides.push(bestY.guide);
+  return { x: bestX.val, y: bestY.val, snappedX: bestX.snapped, snappedY: bestY.snapped, guides };
+}
+
+function renderMagneticGuidesMarkup(guides) {
+  if (!guides || !guides.length) return "";
+  return guides
+    .map((g) => {
+      const color = g.kind === "wall" ? "#B45309" : "#0F766E";
+      if (g.axis === "x") {
+        return `<line x1="${g.pos.toFixed(2)}" y1="${g.a.toFixed(2)}" x2="${g.pos.toFixed(2)}" y2="${g.b.toFixed(2)}" stroke="${color}" stroke-width="0.65" stroke-dasharray="2.2,1.2"/>`;
+      }
+      return `<line x1="${g.a.toFixed(2)}" y1="${g.pos.toFixed(2)}" x2="${g.b.toFixed(2)}" y2="${g.pos.toFixed(2)}" stroke="${color}" stroke-width="0.65" stroke-dasharray="2.2,1.2"/>`;
+    })
+    .join("");
+}
+
+
 function updateHoverPreview(pt) {
+  state.lastHoverPt = pt;
   const preview = $("previewLayer");
   if (state.tool === "opening") {
     const snap = state.shiftHeld
@@ -2038,7 +2284,7 @@ function updateHoverPreview(pt) {
       kind: state.openingKind,
       x: snap.x,
       y: snap.y,
-      angle: snap.angle,
+      angle: ((snap.angle || 0) + (state.openingAngleOffset || 0)) % 360,
       widthUnits: state.openingWidth,
       wallThickness: snap.thickness,
       swing: 1,
@@ -2050,23 +2296,33 @@ function updateHoverPreview(pt) {
 
   if (state.tool === "fixture") {
     const def = FIXTURE_CATALOG[state.fixtureKind] || FIXTURE_CATALOG.fridge;
-    const gx = Math.round(pt.x);
-    const gy = Math.round(pt.y);
-    const ghostFx = {
+    const baseGhost = {
       id: "ghost",
       kind: state.fixtureKind,
-      x: gx,
-      y: gy,
       w: def.w,
       h: def.h,
       angle: state.fixtureAngle || 0,
     };
-    preview.innerHTML = `<g transform="translate(${gx},${gy}) rotate(${ghostFx.angle})">${renderFixtureInnerMarkup(ghostFx, { ghost: true, scaleM: state.scaleM })}</g>`;
+    const snapped = state.shiftHeld
+      ? { x: pt.x, y: pt.y, guides: [] }
+      : snapFixtureMagnetically(baseGhost, pt.x, pt.y, null);
+    const ghostFx = { ...baseGhost, x: snapped.x, y: snapped.y };
+    preview.innerHTML = `${renderMagneticGuidesMarkup(snapped.guides)}<g transform="translate(${ghostFx.x.toFixed(2)},${ghostFx.y.toFixed(2)}) rotate(${ghostFx.angle})">${renderFixtureInnerMarkup(ghostFx, { ghost: true, scaleM: state.scaleM })}</g>`;
     return;
   }
 
   if (state.tool === "measure" && state.measureStart) {
     const s = state.measureStart;
+    if (state.measureEnd) {
+      const e = state.measureEnd;
+      preview.innerHTML = `
+        <line x1="${s.x.toFixed(2)}" y1="${s.y.toFixed(2)}" x2="${e.x.toFixed(2)}" y2="${e.y.toFixed(2)}" stroke="#0F766E" stroke-width="0.7" stroke-dasharray="2,1.2"/>
+        <circle cx="${s.x.toFixed(2)}" cy="${s.y.toFixed(2)}" r="1.4" fill="#0F766E"/>
+        <circle cx="${e.x.toFixed(2)}" cy="${e.y.toFixed(2)}" r="1.4" fill="#0F766E"/>
+        ${drawLiveDimensionPill(s.x, s.y, e.x, e.y, "#0F766E")}
+      `;
+      return;
+    }
     let endPt = state.shiftHeld || state.measureOrtho ? snapOrtho(s.x, s.y, pt.x, pt.y) : snapToWallVertex(pt);
     if (state.shiftHeld || state.measureOrtho) endPt = snapOrtho(s.x, s.y, endPt.x, endPt.y);
     preview.innerHTML = `
@@ -2216,9 +2472,18 @@ function setupViewportEvents() {
         const id = fxResizeEl.dataset.id;
         const fx = (state.plan.fixtures || []).find((f) => f.id === id);
         if (fx) {
+          const corner = fxResizeEl.dataset.corner || "se";
+          const sx = corner.includes("w") ? -1 : 1;
+          const sy = corner.includes("n") ? -1 : 1;
+          const rad = ((fx.angle || 0) * Math.PI) / 180;
+          // Local opposite corner stays anchored in world space during resize
+          const oppLx = -sx * (fx.w / 2);
+          const oppLy = -sy * (fx.h / 2);
+          const anchorX = fx.x + oppLx * Math.cos(rad) - oppLy * Math.sin(rad);
+          const anchorY = fx.y + oppLx * Math.sin(rad) + oppLy * Math.cos(rad);
           state.selected = { type: "fixture", id };
           pushUndo();
-          state.drag = { mode: "resize-fixture", fx, pushedUndo: true };
+          state.drag = { mode: "resize-fixture", fx, sx, sy, anchorX, anchorY, pushedUndo: true };
           vp.setPointerCapture(e.pointerId);
           renderAll();
           return;
@@ -2325,18 +2590,21 @@ function setupViewportEvents() {
       const def = FIXTURE_CATALOG[state.fixtureKind] || FIXTURE_CATALOG.fridge;
       pushUndo();
       if (!state.plan.fixtures) state.plan.fixtures = [];
-      const fx = {
+      const baseFx = {
         id: uid("fx"),
         kind: state.fixtureKind,
-        x: Math.round(pt.x),
-        y: Math.round(pt.y),
         w: def.w,
         h: def.h,
         angle: state.fixtureAngle || 0,
         showClearance: state.fixtureKind === "island",
       };
+      const snapped = state.shiftHeld
+        ? { x: pt.x, y: pt.y }
+        : snapFixtureMagnetically(baseFx, pt.x, pt.y, null);
+      const fx = { ...baseFx, x: snapped.x, y: snapped.y };
       state.plan.fixtures.push(fx);
       state.selected = { type: "fixture", id: fx.id };
+      setTool("select");
       renderAll();
       return;
     }
@@ -2351,7 +2619,7 @@ function setupViewportEvents() {
         kind: state.openingKind,
         x: snap.x,
         y: snap.y,
-        angle: snap.angle,
+        angle: ((snap.angle || 0) + (state.openingAngleOffset || 0)) % 360,
         widthUnits: state.openingWidth,
         wallThickness: snap.thickness,
         swing: 1,
@@ -2359,6 +2627,7 @@ function setupViewportEvents() {
       };
       state.plan.openings.push(op);
       state.selected = { type: "opening", id: op.id };
+      setTool("select");
       renderAll();
       return;
     }
@@ -2411,22 +2680,25 @@ function setupViewportEvents() {
 
     if (state.tool === "measure") {
       const snapped = snapToWallVertex(pt);
-      if (!state.measureStart) {
+      if (!state.measureStart || state.measureEnd) {
+        // Start a fresh ephemeral measurement
         state.measureStart = snapped;
+        state.measureEnd = null;
         updateHoverPreview(pt);
       } else {
+        // Freeze ephemeral reading on screen (does NOT persist to plan)
         const s = state.measureStart;
         const endPt = state.shiftHeld || state.measureOrtho ? snapOrtho(s.x, s.y, snapped.x, snapped.y) : snapped;
         if (Math.hypot(endPt.x - s.x, endPt.y - s.y) > 0.5) {
-          pushUndo();
-          const dim = { id: uid("dim"), x1: s.x, y1: s.y, x2: endPt.x, y2: endPt.y };
-          state.plan.dimensions.push(dim);
-          state.selected = { type: "dim", id: dim.id };
-          renderAll();
+          state.measureEnd = endPt;
+          updateHoverPreview(endPt);
+        } else {
+          state.measureStart = null;
+          state.measureEnd = null;
+          $("previewLayer").innerHTML = "";
         }
-        state.measureStart = null;
-        $("previewLayer").innerHTML = "";
       }
+      return;
     }
   });
 
@@ -2517,23 +2789,57 @@ function setupViewportEvents() {
     if (d.mode === "move-fixture") {
       const rawX = pt.x - d.offsetX;
       const rawY = pt.y - d.offsetY;
-      d.fx.x = state.shiftHeld ? rawX : Math.round(rawX * 2) / 2;
-      d.fx.y = state.shiftHeld ? rawY : Math.round(rawY * 2) / 2;
+      if (state.shiftHeld) {
+        d.fx.x = rawX;
+        d.fx.y = rawY;
+        $("previewLayer").innerHTML = "";
+      } else {
+        const snapped = snapFixtureMagnetically(d.fx, rawX, rawY, d.fx.id);
+        d.fx.x = snapped.x;
+        d.fx.y = snapped.y;
+        $("previewLayer").innerHTML = renderMagneticGuidesMarkup(snapped.guides);
+      }
       renderFixtures();
       return;
     }
 
     if (d.mode === "resize-fixture") {
-      const rad = -((d.fx.angle || 0) * Math.PI) / 180;
-      const dx = pt.x - d.fx.x;
-      const dy = pt.y - d.fx.y;
-      const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
-      const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-      const snap = state.shiftHeld ? 20 : 4; // 0.25u (~0.5") default, 0.05u with Shift
-      d.fx.w = Math.max(2, Math.round(Math.abs(lx) * 2 * snap) / snap);
-      d.fx.h = Math.max(2, Math.round(Math.abs(ly) * 2 * snap) / snap);
-      if ($("inspFxWVal")) $("inspFxWVal").textContent = formatLength(d.fx.w, state.scaleM, state.unitMode);
-      if ($("inspFxHVal")) $("inspFxHVal").textContent = formatLength(d.fx.h, state.scaleM, state.unitMode);
+      const { fx, sx, sy, anchorX, anchorY } = d;
+      const snapRes = state.shiftHeld
+        ? { x: pt.x, y: pt.y, snappedX: false, snappedY: false, guides: [] }
+        : snapResizeCornerMagnetically(fx, pt.x, pt.y, anchorX, anchorY);
+
+      $("previewLayer").innerHTML = renderMagneticGuidesMarkup(snapRes.guides);
+
+      const rad = ((fx.angle || 0) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      // Transform vector (anchor -> dragged corner) into fixture-local axes
+      const dx = snapRes.x - anchorX;
+      const dy = snapRes.y - anchorY;
+      const localDx = dx * cos + dy * sin;
+      const localDy = -dx * sin + dy * cos;
+
+      const step = getZoomGridSnapDivisor(); // Higher resolution automatically as you zoom in
+      let newW = sx * localDx;
+      let newH = sy * localDy;
+      const swapped = Math.abs((((fx.angle || 0) % 180) + 180) % 180 - 90) < 45;
+      const wSnapped = swapped ? snapRes.snappedY : snapRes.snappedX;
+      const hSnapped = swapped ? snapRes.snappedX : snapRes.snappedY;
+
+      if (!wSnapped) newW = Math.round(newW * step) / step;
+      if (!hSnapped) newH = Math.round(newH * step) / step;
+      fx.w = Math.max(2, newW);
+      fx.h = Math.max(2, newH);
+
+      // Recompute center from pinned opposite corner so ONLY the dragged corner moves
+      const halfLx = sx * (fx.w / 2);
+      const halfLy = sy * (fx.h / 2);
+      fx.x = anchorX + halfLx * cos - halfLy * sin;
+      fx.y = anchorY + halfLx * sin + halfLy * cos;
+
+      if ($("inspFxWVal")) $("inspFxWVal").textContent = formatLength(fx.w, state.scaleM, state.unitMode);
+      if ($("inspFxHVal")) $("inspFxHVal").textContent = formatLength(fx.h, state.scaleM, state.unitMode);
       renderFixtures();
       return;
     }
@@ -2750,6 +3056,7 @@ function setupViewportEvents() {
       d.mode === "move-ann-pin" ||
       d.mode === "move-ann-zone"
     ) {
+      $("previewLayer").innerHTML = "";
       renderAll();
     }
   }
@@ -2774,12 +3081,121 @@ function setupViewportEvents() {
   });
 }
 
+function copySelectedItem() {
+  if (!state.selected) return false;
+  const { type, id } = state.selected;
+  let item = null;
+  let label = type;
+  if (type === "fixture") {
+    item = (state.plan.fixtures || []).find((f) => f.id === id);
+    label = FIXTURE_CATALOG[item?.kind]?.label || "Fixture";
+  } else if (type === "opening") {
+    item = (state.plan.openings || []).find((o) => o.id === id);
+    label = OPENING_CATALOG[item?.kind]?.label || "Opening";
+  } else if (type === "label") {
+    item = (state.plan.labels || []).find((l) => l.id === id);
+    label = item?.text ? `Label "${item.text}"` : "Label";
+  } else if (type === "annotation") {
+    item = (state.plan.annotations || []).find((a) => a.id === id);
+    label = item?.kind === "zone" ? "Zone Note" : "Pin Note";
+  }
+  if (!item) return false;
+  state.clipboard = { type, label, data: structuredClone(item), pasteCount: 0 };
+  showToast(`Copied ${label} · Ctrl+V to paste`);
+  return true;
+}
+
+function pasteClipboardItem() {
+  if (!state.clipboard) return false;
+  const { type, label, data } = state.clipboard;
+  state.clipboard.pasteCount += 1;
+  const step = 4 * state.clipboard.pasteCount;
+  const copy = structuredClone(data);
+  const clampX = (v) => Math.max(2, Math.min(state.width - 2, v));
+  const clampY = (v) => Math.max(2, Math.min(state.height - 2, v));
+
+  pushUndo();
+  if (type === "fixture") {
+    if (!state.plan.fixtures) state.plan.fixtures = [];
+    copy.id = uid("fx");
+    copy.locked = false;
+    copy.x = clampX((copy.x || 0) + step);
+    copy.y = clampY((copy.y || 0) + step);
+    state.plan.fixtures.push(copy);
+  } else if (type === "opening") {
+    if (!state.plan.openings) state.plan.openings = [];
+    copy.id = uid("op");
+    copy.x = clampX((copy.x || 0) + step);
+    copy.y = clampY((copy.y || 0) + step);
+    state.plan.openings.push(copy);
+  } else if (type === "label") {
+    if (!state.plan.labels) state.plan.labels = [];
+    copy.id = uid("lbl");
+    copy.x = clampX((copy.x || 0) + step);
+    copy.y = clampY((copy.y || 0) + step);
+    state.plan.labels.push(copy);
+  } else if (type === "annotation") {
+    if (!state.plan.annotations) state.plan.annotations = [];
+    copy.id = uid("ann");
+    copy.resolved = false;
+    if (copy.kind === "zone") {
+      copy.x1 = clampX((copy.x1 || 0) + step);
+      copy.y1 = clampY((copy.y1 || 0) + step);
+      copy.x2 = clampX((copy.x2 || 0) + step);
+      copy.y2 = clampY((copy.y2 || 0) + step);
+    } else {
+      copy.x = clampX((copy.x || 0) + step);
+      copy.y = clampY((copy.y || 0) + step);
+    }
+    state.plan.annotations.push(copy);
+  } else {
+    state.undoStack.pop();
+    return false;
+  }
+
+  state.selected = { type, id: copy.id };
+  setTool("select");
+  renderAll();
+  showToast(`Pasted ${label}`);
+  return true;
+}
+
+let openToolSearch = () => {};
+
 function setupKeyboard() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Shift") state.shiftHeld = true;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openToolSearch();
+      return;
+    }
     const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     if (inInput) return;
 
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      openToolSearch();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && state.selected) {
+      const selText = window.getSelection?.().toString();
+      if (!selText) {
+        e.preventDefault();
+        copySelectedItem();
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && state.clipboard) {
+      e.preventDefault();
+      pasteClipboardItem();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && state.selected) {
+      e.preventDefault();
+      if (copySelectedItem()) pasteClipboardItem();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       e.shiftKey ? redo() : undo();
@@ -2803,6 +3219,7 @@ function setupKeyboard() {
     }
     if (e.key === "Escape") {
       state.measureStart = null;
+      state.measureEnd = null;
       state.selected = null;
       $("previewLayer").innerHTML = "";
       renderAll();
@@ -2811,6 +3228,19 @@ function setupKeyboard() {
     if ((e.key === "Delete" || e.key === "Backspace") && state.selected) {
       e.preventDefault();
       deleteItem(state.selected.type, state.selected.id);
+      return;
+    }
+    if (e.key.toLowerCase() === "r" && state.tool === "fixture") {
+      e.preventDefault();
+      state.fixtureAngle = ((state.fixtureAngle || 0) + 90) % 360;
+      renderContextPanel();
+      if (state.lastHoverPt) updateHoverPreview(state.lastHoverPt);
+      return;
+    }
+    if (e.key.toLowerCase() === "r" && state.tool === "opening") {
+      e.preventDefault();
+      state.openingAngleOffset = ((state.openingAngleOffset || 0) + 90) % 360;
+      if (state.lastHoverPt) updateHoverPreview(state.lastHoverPt);
       return;
     }
     if (e.key.toLowerCase() === "r" && state.selected?.type === "fixture") {
@@ -3331,14 +3761,26 @@ async function init() {
     state.showGhost = e.target.checked;
     $("ghostLayer").style.display = state.showGhost ? "block" : "none";
   });
+  $("chkShowAreas").checked = state.showAreas;
   $("chkShowAreas").addEventListener("change", (e) => {
     state.showAreas = e.target.checked;
+    saveBoolPref("fp_show_areas", state.showAreas);
     renderLabels();
   });
+  $("chkWallDims").checked = state.showWallDims;
   $("chkWallDims").addEventListener("change", (e) => {
     state.showWallDims = e.target.checked;
+    saveBoolPref("fp_show_wall_dims", state.showWallDims);
     renderWallDims();
   });
+  if ($("chkFixtureDims")) {
+    $("chkFixtureDims").checked = state.showFixtureDims;
+    $("chkFixtureDims").addEventListener("change", (e) => {
+      state.showFixtureDims = e.target.checked;
+      saveBoolPref("fp_show_fixture_dims", state.showFixtureDims);
+      renderFixtures();
+    });
+  }
   $("chkAnnotations").addEventListener("change", (e) => {
     state.showAnnotations = e.target.checked;
     renderAnnotations();
@@ -3487,8 +3929,309 @@ async function init() {
     setTimeout(fitKitchenDinette, 180);
   });
 
+  function setupSidebarResizer() {
+    const resizer = $("sidebarResizer");
+    const sidebar = $("sidebar");
+    if (!resizer || !sidebar) return;
+
+    const STORAGE_KEY = "fp_sidebar_width_px";
+    const DEFAULT_W = 315;
+    const MIN_W = 240;
+
+    const clampW = (w) => {
+      const maxW = Math.max(MIN_W, Math.min(760, Math.floor(window.innerWidth * 0.65)));
+      return Math.round(Math.max(MIN_W, Math.min(maxW, w)));
+    };
+
+    const applyWidth = (w, persist = false) => {
+      const clamped = clampW(w);
+      document.documentElement.style.setProperty("--sidebar-w", `${clamped}px`);
+      updateStageTransform();
+      if (persist) {
+        try { localStorage.setItem(STORAGE_KEY, String(clamped)); } catch {}
+      }
+    };
+
+    // Restore saved width if present
+    try {
+      const saved = parseInt(localStorage.getItem(STORAGE_KEY) || "", 10);
+      if (Number.isFinite(saved) && saved >= MIN_W) {
+        applyWidth(saved, false);
+      }
+    } catch {}
+
+    let dragging = false;
+    resizer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      resizer.setPointerCapture(e.pointerId);
+      resizer.classList.add("dragging");
+      document.body.classList.add("resizing-sidebar");
+      e.preventDefault();
+    });
+
+    resizer.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const newW = window.innerWidth - e.clientX;
+      applyWidth(newW, false);
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove("dragging");
+      document.body.classList.remove("resizing-sidebar");
+      if (e && typeof resizer.releasePointerCapture === "function") {
+        try { resizer.releasePointerCapture(e.pointerId); } catch {}
+      }
+      const finalW = sidebar.getBoundingClientRect().width;
+      applyWidth(finalW, true);
+    };
+
+    resizer.addEventListener("pointerup", endDrag);
+    resizer.addEventListener("pointercancel", endDrag);
+    resizer.addEventListener("dblclick", () => {
+      applyWidth(DEFAULT_W, true);
+    });
+  }
+
+  function setupToolSearchPalette() {
+    const modal = $("toolSearchModal");
+    const input = $("toolSearchInput");
+    const resultsEl = $("toolSearchResults");
+    const triggerBtn = $("btnToolSearch");
+    if (!modal || !input || !resultsEl) return;
+
+    const FIXTURE_KEYWORDS = {
+      chimney: "chimney brick fireplace flue column structure",
+      countertop_cabinet: "countertop cabinet hutch appliance garage coffee upper",
+      coffee_station: "coffee station espresso bar mugs prep",
+      upper_cabinet: "upper cabinet wall cabinet cupboard",
+      cabinet: "base cabinet lower counter drawer cupboard",
+      island: "island peninsula counter stools seating",
+      range36: "stove range induction cooktop oven 36 pro",
+      range30: "stove range induction cooktop oven 30",
+      fridge: "fridge refrigerator freezer cooler",
+      sink: "sink farmhouse basin faucet",
+      dishwasher: "dishwasher dw",
+      wall_oven: "wall oven microwave speed oven",
+      pantry: "pantry tall cabinet storage",
+      closet: "closet storage wardrobe",
+      bench: "bench mudroom seat",
+      table: "table dinette dining chairs",
+      washer_dryer: "washer dryer laundry",
+      washer: "washer laundry",
+      dryer: "dryer laundry",
+    };
+
+    const buildCatalog = () => {
+      const items = [
+        { title: "Select / Edit Tool", category: "Tool", kbd: "V", keywords: "select move resize edit pointer", run: () => setTool("select") },
+        { title: "Draw Wall", category: "Tool", kbd: "W", keywords: "wall draw partition", run: () => setTool("wall") },
+        { title: "Demolish Wall", category: "Tool", kbd: "X", keywords: "demolish remove erase delete wall", run: () => setTool("demolish") },
+        { title: "Enlarge Room", category: "Tool", kbd: "E", keywords: "enlarge expand push room wall", run: () => setTool("enlarge") },
+        { title: "Place Door / Window", category: "Tool", kbd: "D", keywords: "door window opening archway", run: () => setTool("opening") },
+        { title: "Place Appliance / Cabinet", category: "Tool", kbd: "A", keywords: "appliance cabinet fixture furniture chimney", run: () => setTool("fixture") },
+        { title: "Add Feedback Pin / Zone Note", category: "Tool", kbd: "N", keywords: "note pin comment annotate keep clear zone", run: () => setTool("annotate") },
+        { title: "Paint Room / Zone", category: "Tool", kbd: "B", keywords: "fill paint bucket room color zone", run: () => setTool("fill") },
+        { title: "Add Room Label", category: "Tool", kbd: "L", keywords: "label text room name", run: () => setTool("label") },
+        { title: "Tape Measure (Ephemeral)", category: "Tool", kbd: "M", keywords: "measure ruler distance tape", run: () => setTool("measure") },
+        { title: "Pan Canvas", category: "Tool", kbd: "H", keywords: "pan hand move canvas", run: () => setTool("pan") },
+      ];
+
+      for (const [k, v] of Object.entries(FIXTURE_CATALOG)) {
+        items.push({
+          title: v.label,
+          category: v.category === "structure" ? "Structure" : v.category === "upper" ? "Upper / Countertop" : v.category === "cabinet" ? "Cabinet" : v.category === "dining" ? "Furniture" : "Appliance",
+          kbd: "A",
+          keywords: `${k} ${v.label} ${FIXTURE_KEYWORDS[k] || ""}`,
+          run: () => {
+            state.fixtureKind = k;
+            setTool("fixture");
+            showToast(`Placing ${v.label} · Press R to rotate`);
+          },
+        });
+      }
+
+      for (const [k, v] of Object.entries(OPENING_CATALOG)) {
+        items.push({
+          title: v.label,
+          category: "Door / Window",
+          kbd: "D",
+          keywords: `${k} ${v.label} door window opening`,
+          run: () => {
+            state.openingKind = k;
+            if (v.defaultWidth) state.openingWidth = v.defaultWidth;
+            setTool("opening");
+            showToast(`Placing ${v.label} · Press R to rotate`);
+          },
+        });
+      }
+
+      items.push(
+        { title: "Open Live 3D Farmhouse View", category: "View", kbd: "", keywords: "3d view render farmhouse perspective", run: () => open3DView() },
+        { title: "Zoom to Kitchen & Dinette", category: "View", kbd: "", keywords: "zoom kitchen dinette focus", run: () => fitKitchenDinette() },
+        { title: "Fit Full Main Floor", category: "View", kbd: "", keywords: "zoom fit full floor all", run: () => fitFullFloor() },
+        {
+          title: "Toggle Wall Dimensions",
+          category: "Display",
+          kbd: "",
+          keywords: "wall dims dimensions toggle measurements",
+          run: () => {
+            $("chkWallDims").checked = !$("chkWallDims").checked;
+            $("chkWallDims").dispatchEvent(new Event("change"));
+          },
+        },
+        {
+          title: "Toggle Cabinet / Item Dimensions",
+          category: "Display",
+          kbd: "",
+          keywords: "item cabinet fixture dims dimensions toggle",
+          run: () => {
+            if ($("chkFixtureDims")) {
+              $("chkFixtureDims").checked = !$("chkFixtureDims").checked;
+              $("chkFixtureDims").dispatchEvent(new Event("change"));
+            }
+          },
+        },
+        {
+          title: "Toggle Room Areas",
+          category: "Display",
+          kbd: "",
+          keywords: "room areas square feet m2 toggle",
+          run: () => {
+            $("chkShowAreas").checked = !$("chkShowAreas").checked;
+            $("chkShowAreas").dispatchEvent(new Event("change"));
+          },
+        }
+      );
+
+      return items;
+    };
+
+    let filtered = [];
+    let activeIdx = 0;
+
+    const closePalette = () => {
+      modal.hidden = true;
+      input.blur();
+    };
+
+    const renderList = () => {
+      const q = input.value.trim().toLowerCase();
+      const all = buildCatalog();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      filtered = tokens.length
+        ? all.filter((it) => {
+            const hay = `${it.title} ${it.category} ${it.keywords}`.toLowerCase();
+            return tokens.every((t) => hay.includes(t));
+          })
+        : all;
+
+      if (activeIdx >= filtered.length) activeIdx = 0;
+
+      if (!filtered.length) {
+        resultsEl.innerHTML = `<div class="cmd-empty">No matching tools or fixtures for "${escapeXml(input.value)}"</div>`;
+        return;
+      }
+
+      resultsEl.innerHTML = filtered
+        .map(
+          (it, idx) => `
+        <button type="button" class="cmd-item ${idx === activeIdx ? "active" : ""}" data-idx="${idx}" role="option" aria-selected="${idx === activeIdx}">
+          <span class="cmd-item-main">
+            <span class="cmd-item-title">${escapeXml(it.title)}</span>
+          </span>
+          <span class="cmd-item-meta">
+            <span class="cmd-badge">${escapeXml(it.category)}</span>
+            ${it.kbd ? `<kbd class="cmd-kbd">${escapeXml(it.kbd)}</kbd>` : ""}
+          </span>
+        </button>`
+        )
+        .join("");
+
+      const activeBtn = resultsEl.querySelector(".cmd-item.active");
+      if (activeBtn) activeBtn.scrollIntoView({ block: "nearest" });
+    };
+
+    const runIndex = (idx) => {
+      const item = filtered[idx];
+      if (!item) return;
+      closePalette();
+      item.run();
+    };
+
+    openToolSearch = () => {
+      modal.hidden = false;
+      input.value = "";
+      activeIdx = 0;
+      renderList();
+      requestAnimationFrame(() => input.focus());
+    };
+
+    if (triggerBtn) triggerBtn.addEventListener("click", openToolSearch);
+
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closePalette();
+    });
+
+    resultsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest?.(".cmd-item");
+      if (!btn) return;
+      runIndex(Number(btn.dataset.idx));
+    });
+
+    input.addEventListener("input", () => {
+      activeIdx = 0;
+      renderList();
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closePalette();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (filtered.length) {
+          activeIdx = (activeIdx + 1) % filtered.length;
+          renderList();
+        }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (filtered.length) {
+          activeIdx = (activeIdx - 1 + filtered.length) % filtered.length;
+          renderList();
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        runIndex(activeIdx);
+      }
+    });
+  }
+
+  setupToolSearchPalette();
+  setupSidebarResizer();
   setupViewportEvents();
   setupKeyboard();
+
+  init3DViewer(() => {
+    const activeVer = (state.versions || []).find((v) => v.id === state.activeVersionId);
+    return {
+      grid: state.grid,
+      width: state.width,
+      height: state.height,
+      scaleM: state.scaleM,
+      plan: state.plan,
+      versionName: activeVer?.name || state.plan?.title || "Active Plan",
+    };
+  });
+
+  if ($("btnView3D")) {
+    $("btnView3D").addEventListener("click", () => {
+      open3DView();
+    });
+  }
+
   setTool("select");
   state._ready = true;
 }

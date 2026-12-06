@@ -15,8 +15,11 @@ export const FIXTURE_CATALOG = {
   dryer: { label: 'Dryer (27"×30")', w: 14, h: 15, category: "appliance", fill: "#E0E7FF" },
   cabinet: { label: 'Base Cabinet (24"d)', w: 24, h: 12, category: "cabinet", fill: "#FEF3C7" },
   upper_cabinet: { label: 'Upper Cabinet (12"d)', w: 24, h: 6, category: "upper", fill: "rgba(254, 243, 199, 0.45)" },
+  countertop_cabinet: { label: 'Countertop Cabinet (15"d)', w: 18, h: 7.5, category: "upper", fill: "rgba(187, 247, 208, 0.52)" },
+  coffee_station: { label: 'Coffee Station (20"×16")', w: 10, h: 8, category: "upper", fill: "rgba(217, 185, 145, 0.78)" },
   pantry: { label: 'Tall Pantry (24"×24")', w: 12, h: 12, category: "cabinet", fill: "#FDE68A" },
   closet: { label: 'Closet (48"×24")', w: 24, h: 12, category: "cabinet", fill: "#F1F5F9" },
+  chimney: { label: 'Brick Chimney (24"×24")', w: 12, h: 12, category: "structure", fill: "#D4846A" },
   island: { label: 'Kitchen Island (72"×36")', w: 36, h: 18, category: "cabinet", fill: "#FDE68A" },
   bench: { label: 'Bench / Mudroom (48"×18")', w: 24, h: 9, category: "dining", fill: "#FEF3C7" },
   table: { label: 'Dinette Table (72"×38")', w: 36, h: 19, category: "dining", fill: "#E0E7FF" },
@@ -87,6 +90,20 @@ export const FIXTURE_SIZE_PRESETS = {
     [48, 12, '48"×12"'],
     [72, 12, '72"×12"'],
   ],
+  countertop_cabinet: [
+    [18, 12, '18"×12"'],
+    [24, 15, '24"×15"'],
+    [30, 15, '30"×15"'],
+    [36, 15, '36"×15"'],
+    [48, 15, '48"×15"'],
+    [36, 18, '36"×18" Garage'],
+    [48, 18, '48"×18" Garage'],
+  ],
+  coffee_station: [
+    [16, 14, '16"×14" Compact'],
+    [20, 16, '20"×16" Espresso'],
+    [28, 16, '28"×16" Coffee Bar'],
+  ],
   pantry: [
     [18, 24, '18"×24"'],
     [24, 24, '24"×24"'],
@@ -99,6 +116,13 @@ export const FIXTURE_SIZE_PRESETS = {
     [48, 24, '48"×24"'],
     [60, 24, '60"×24"'],
     [72, 24, '72"×24"'],
+  ],
+  chimney: [
+    [18, 18, '18"×18"'],
+    [24, 24, '24"×24"'],
+    [30, 24, '30"×24"'],
+    [36, 24, '36"×24"'],
+    [36, 30, '36"×30"'],
   ],
   island: [
     [48, 30, '48"×30"'],
@@ -134,7 +158,7 @@ function fmtDimIn(units, scaleM = 0.05) {
 }
 
 export function getFixtureZOrder(kind) {
-  if (kind === "upper_cabinet") return 2;
+  if (kind === "upper_cabinet" || kind === "countertop_cabinet" || kind === "coffee_station") return 2;
   if (kind === "cabinet" || kind === "island") return 0;
   return 1;
 }
@@ -142,7 +166,7 @@ export function getFixtureZOrder(kind) {
 /**
  * Render local-coordinate SVG markup for a placed fixture centered at (0,0).
  */
-export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05, hasIssue = false } = {}) {
+export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05, hasIssue = false, showDims = true } = {}) {
   const meta = FIXTURE_CATALOG[fx.kind] || FIXTURE_CATALOG.cabinet;
   const w = fx.w || meta.w;
   const h = fx.h || meta.h;
@@ -151,6 +175,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   const minDim = Math.min(w, h);
   const titleFs = Math.max(1.7, Math.min(3.1, minDim * 0.25));
   const subFs = Math.max(1.4, Math.min(2.2, minDim * 0.175));
+  const displayDims = Boolean(showDims || selected || ghost);
   const dimText = `${fmtDimIn(w, scaleM)}×${fmtDimIn(h, scaleM)}`;
   const fill = fx.fill || meta.fill;
   const stroke = hasIssue ? "#EF4444" : selected ? "#2563EB" : "#334155";
@@ -166,7 +191,12 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   }
 
   // Base body
-  const bodyDash = fx.kind === "upper_cabinet" ? ' stroke-dasharray="2.2,1.3"' : "";
+  const bodyDash =
+    fx.kind === "upper_cabinet"
+      ? ' stroke-dasharray="2.2,1.3"'
+      : fx.kind === "countertop_cabinet"
+      ? ' stroke-dasharray="3.2,1.1,0.9,1.1"'
+      : "";
   parts.push(
     `<rect x="${(-hw).toFixed(2)}" y="${(-hh).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="0.8" fill="${escapeXml(fill)}" stroke="${stroke}" stroke-width="${selected ? 0.8 : 0.55}"${bodyDash}${op}/>`
   );
@@ -179,7 +209,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       `<line x1="0" y1="${(hh - doorOff).toFixed(2)}" x2="0" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
       `<text x="0" y="${h >= 9 ? (-0.6).toFixed(2) : (0.5).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#1E293B">REF</text>`
     );
-    if (h >= 9 && w >= 8) {
+    if (displayDims && h >= 9 && w >= 8) {
       parts.push(
         `<text x="0" y="${(subFs + 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
       );
@@ -198,7 +228,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
         parts.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="${burnerR.toFixed(2)}" fill="#475569" fill-opacity="0.25" stroke="${stroke}" stroke-width="0.42"${op}/>`);
       }
     }
-    if (h >= 9 && w >= 8) {
+    if (displayDims && h >= 9 && w >= 8) {
       parts.push(
         `<text x="0" y="${(hh - 0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.9, subFs).toFixed(2)}" font-weight="600" fill="#334155">${dimText}</text>`
       );
@@ -229,7 +259,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       `<circle cx="0" cy="${faucetY.toFixed(2)}" r="${Math.min(0.8, minDim * 0.08).toFixed(2)}" fill="${stroke}"${op}/>`,
       `<line x1="0" y1="${faucetY.toFixed(2)}" x2="0" y2="${(faucetY + faucetLen).toFixed(2)}" stroke="${stroke}" stroke-width="0.52" stroke-linecap="round"${op}/>`
     );
-    if (w >= 7 && h >= 7) {
+    if (displayDims && w >= 7 && h >= 7) {
       parts.push(
         `<text x="0" y="${(hh - 0.55).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.85, subFs).toFixed(2)}" font-weight="600" fill="#0369A1">${dimText}</text>`
       );
@@ -238,9 +268,9 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     const doorOff = Math.min(1.5, h * 0.14);
     parts.push(
       `<line x1="${(-hw).toFixed(2)}" y1="${(hh - doorOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - doorOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<text x="0" y="${h >= 8.5 ? (-0.5).toFixed(2) : (0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#1E293B">DW</text>`
+      `<text x="0" y="${displayDims && h >= 8.5 ? (-0.5).toFixed(2) : (0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#1E293B">DW</text>`
     );
-    if (h >= 8.5 && w >= 7) {
+    if (displayDims && h >= 8.5 && w >= 7) {
       parts.push(
         `<text x="0" y="${(subFs + 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
       );
@@ -249,9 +279,9 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     const inset = Math.min(1.5, minDim * 0.15);
     parts.push(
       `<rect x="${(-hw + inset).toFixed(2)}" y="${(-hh + inset).toFixed(2)}" width="${Math.max(1, w - inset * 2).toFixed(2)}" height="${Math.max(1, h - inset * 2).toFixed(2)}" fill="none" stroke="${stroke}" stroke-width="0.35" stroke-dasharray="1.4,1"${op}/>`,
-      `<text x="0" y="${h >= 9 ? (-0.4).toFixed(2) : (0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.8, titleFs).toFixed(2)}" font-weight="700" fill="#1E293B">OVEN</text>`
+      `<text x="0" y="${displayDims && h >= 9 ? (-0.4).toFixed(2) : (0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.8, titleFs).toFixed(2)}" font-weight="700" fill="#1E293B">OVEN</text>`
     );
-    if (h >= 9 && w >= 8) {
+    if (displayDims && h >= 9 && w >= 8) {
       parts.push(
         `<text x="0" y="${(subFs + 0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
       );
@@ -265,7 +295,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       `<circle cx="0" cy="${(h >= 10 ? 0.2 : 0.5).toFixed(2)}" r="${r.toFixed(2)}" fill="#FFFFFF" fill-opacity="0.65" stroke="${stroke}" stroke-width="0.45"${op}/>`,
       `<text x="0" y="${(h >= 10 ? 1.1 : 1.4).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.9, titleFs).toFixed(2)}" font-weight="700" fill="#1E3A8A">${lbl}</text>`
     );
-    if (h >= 10 && w >= 8) {
+    if (displayDims && h >= 10 && w >= 8) {
       parts.push(
         `<text x="0" y="${(hh - 0.6).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(1.85, subFs).toFixed(2)}" font-weight="600" fill="#1E40AF">${dimText}</text>`
       );
@@ -274,9 +304,9 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     parts.push(
       `<line x1="${(-hw).toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.35" opacity="0.5"/>`,
       `<line x1="${hw.toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${(-hw).toFixed(2)}" y2="${hh.toFixed(2)}" stroke="${stroke}" stroke-width="0.35" opacity="0.5"/>`,
-      `<text x="0" y="${h >= 9 ? (-0.3).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">PNT</text>`
+      `<text x="0" y="${displayDims && h >= 9 ? (-0.3).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">PNT</text>`
     );
-    if (h >= 9 && w >= 7) {
+    if (displayDims && h >= 9 && w >= 7) {
       parts.push(
         `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
       );
@@ -284,26 +314,62 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   } else if (fx.kind === "island") {
     parts.push(
       `<line x1="${(-hw + 1).toFixed(2)}" y1="${(-hh + 2.5).toFixed(2)}" x2="${(hw - 1).toFixed(2)}" y2="${(-hh + 2.5).toFixed(2)}" stroke="#B45309" stroke-width="0.35" stroke-dasharray="1.6,1.2" opacity="0.65"/>`,
-      `<text x="0" y="-0.4" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#78350F">${escapeXml(fx.label || "ISLAND")}</text>`,
-      `<text x="0" y="3.1" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.5, subFs + 0.3).toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
+      `<text x="0" y="${displayDims ? "-0.4" : "0.9"}" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#78350F">${escapeXml(fx.label || "ISLAND")}</text>`
     );
+    if (displayDims) {
+      parts.push(
+        `<text x="0" y="3.1" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.5, subFs + 0.3).toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "cabinet") {
     parts.push(
-      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`,
-      `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.5, Math.min(2.7, minDim * 0.23)).toFixed(2)}" font-weight="600" fill="#78350F">${dimText}</text>`
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - Math.min(1.3, h * 0.14)).toFixed(2)}" stroke="#B45309" stroke-width="0.35" opacity="0.6"/>`
     );
+    if (displayDims) {
+      parts.push(
+        `<text x="0" y="0.9" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.5, Math.min(2.7, minDim * 0.23)).toFixed(2)}" font-weight="600" fill="#78350F">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "upper_cabinet") {
     parts.push(
-      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.4, Math.min(2.3, minDim * 0.34)).toFixed(2)}" font-weight="700" fill="#92400E">UPPER ${dimText}</text>`
+      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.4, Math.min(2.3, minDim * 0.34)).toFixed(2)}" font-weight="700" fill="#92400E">${displayDims ? `UPPER ${dimText}` : "UPPER"}</text>`
     );
+  } else if (fx.kind === "countertop_cabinet") {
+    const frontOff = Math.min(1.1, h * 0.16);
+    parts.push(
+      `<line x1="${(-hw).toFixed(2)}" y1="${(hh - frontOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - frontOff).toFixed(2)}" stroke="#166534" stroke-width="0.38" opacity="0.7"${op}/>`,
+      `<text x="0" y="0.6" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.35, Math.min(2.2, minDim * 0.30)).toFixed(2)}" font-weight="700" fill="#166534">${displayDims ? `CTR CAB ${dimText}` : "CTR CAB"}</text>`
+    );
+  } else if (fx.kind === "coffee_station") {
+    const mw = Math.max(2.2, w * 0.44);
+    const mh = Math.max(2.2, h * 0.56);
+    parts.push(
+      `<rect x="${(-hw + 0.8).toFixed(2)}" y="${(-hh + 0.8).toFixed(2)}" width="${mw.toFixed(2)}" height="${mh.toFixed(2)}" rx="0.6" fill="#451A03" fill-opacity="0.72" stroke="#78350F" stroke-width="0.35"${op}/>`,
+      `<circle cx="${(hw - Math.max(1.6, w * 0.22)).toFixed(2)}" cy="${(-hh + Math.max(1.8, h * 0.35)).toFixed(2)}" r="${Math.min(1.1, minDim * 0.15).toFixed(2)}" fill="#FFFFFF" stroke="#78350F" stroke-width="0.35"${op}/>`,
+      `<text x="0" y="${(hh - 0.85).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.max(1.25, Math.min(2.0, minDim * 0.24)).toFixed(2)}" font-weight="700" fill="#451A03">${displayDims ? `COFFEE ${dimText}` : "COFFEE"}</text>`
+    );
+  } else if (fx.kind === "chimney") {
+    // Brick masonry cross-hatch + flue X
+    const inset = Math.min(1.8, minDim * 0.18);
+    parts.push(
+      `<line x1="${(-hw).toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${hh.toFixed(2)}" stroke="#7C2D12" stroke-width="0.35" opacity="0.45"${op}/>`,
+      `<line x1="${hw.toFixed(2)}" y1="${(-hh).toFixed(2)}" x2="${(-hw).toFixed(2)}" y2="${hh.toFixed(2)}" stroke="#7C2D12" stroke-width="0.35" opacity="0.45"${op}/>`,
+      `<rect x="${(-hw + inset).toFixed(2)}" y="${(-hh + inset).toFixed(2)}" width="${Math.max(1, w - inset * 2).toFixed(2)}" height="${Math.max(1, h - inset * 2).toFixed(2)}" fill="none" stroke="#7C2D12" stroke-width="0.38" stroke-dasharray="1.6,1"${op}/>`,
+      `<text x="0" y="${displayDims && h >= 9 ? (-0.4).toFixed(2) : (0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#431407">CHIM</text>`
+    );
+    if (displayDims && h >= 9 && w >= 7) {
+      parts.push(
+        `<text x="0" y="${(subFs + 0.7).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#7C2D12">${dimText}</text>`
+      );
+    }
   } else if (fx.kind === "closet") {
     const frontOff = Math.min(1.3, h * 0.14);
     parts.push(
       `<line x1="${(-hw + 1.4).toFixed(2)}" y1="0" x2="${(hw - 1.4).toFixed(2)}" y2="0" stroke="#64748B" stroke-width="0.4" stroke-dasharray="1.8,1.2"${op}/>`,
       `<line x1="${(-hw).toFixed(2)}" y1="${(hh - frontOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(hh - frontOff).toFixed(2)}" stroke="${stroke}" stroke-width="0.45"${op}/>`,
-      `<text x="0" y="${h >= 9 ? (-0.7).toFixed(2) : (0.5).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.7, titleFs).toFixed(2)}" font-weight="700" fill="#334155">CLOSET</text>`
+      `<text x="0" y="${displayDims && h >= 9 ? (-0.7).toFixed(2) : (0.5).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.7, titleFs).toFixed(2)}" font-weight="700" fill="#334155">CLOSET</text>`
     );
-    if (h >= 9 && w >= 8) {
+    if (displayDims && h >= 9 && w >= 8) {
       parts.push(
         `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#475569">${dimText}</text>`
       );
@@ -312,9 +378,9 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
     const backOff = Math.min(1.5, h * 0.18);
     parts.push(
       `<line x1="${(-hw).toFixed(2)}" y1="${(-hh + backOff).toFixed(2)}" x2="${hw.toFixed(2)}" y2="${(-hh + backOff).toFixed(2)}" stroke="#92400E" stroke-width="0.45" opacity="0.75"${op}/>`,
-      `<text x="0" y="${h >= 8 ? (-0.2).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">BENCH</text>`
+      `<text x="0" y="${displayDims && h >= 8 ? (-0.2).toFixed(2) : (0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${Math.min(2.6, titleFs).toFixed(2)}" font-weight="700" fill="#78350F">BENCH</text>`
     );
-    if (h >= 8 && w >= 8) {
+    if (displayDims && h >= 8 && w >= 8) {
       parts.push(
         `<text x="0" y="${(subFs + 0.8).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${subFs.toFixed(2)}" font-weight="600" fill="#92400E">${dimText}</text>`
       );
@@ -328,7 +394,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       );
     }
     parts.push(
-      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#312E81">TABLE ${dimText}</text>`
+      `<text x="0" y="0.8" text-anchor="middle" font-family="sans-serif" font-size="${titleFs.toFixed(2)}" font-weight="700" fill="#312E81">${displayDims ? `TABLE ${dimText}` : "TABLE"}</text>`
     );
   }
 
@@ -350,12 +416,20 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       `<rect x="${(-hw - 1.2).toFixed(2)}" y="${(-hh - 1.2).toFixed(2)}" width="${(w + 2.4).toFixed(2)}" height="${(h + 2.4).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="0.6" stroke-dasharray="2,1.2"/>`
     );
     if (!fx.locked) {
-      parts.push(
-        `<g class="svg-fixture-resize" data-id="${escapeXml(fx.id)}" transform="translate(${(hw + 1.2).toFixed(2)},${(hh + 1.2).toFixed(2)})">`,
-        `<circle cx="0" cy="0" r="3.2" fill="transparent"/>`,
-        `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`,
-        `</g>`
-      );
+      const corners = [
+        { key: "nw", x: -hw - 1.2, y: -hh - 1.2 },
+        { key: "ne", x: hw + 1.2, y: -hh - 1.2 },
+        { key: "se", x: hw + 1.2, y: hh + 1.2 },
+        { key: "sw", x: -hw - 1.2, y: hh + 1.2 },
+      ];
+      for (const c of corners) {
+        parts.push(
+          `<g class="svg-fixture-resize" data-id="${escapeXml(fx.id)}" data-corner="${c.key}" transform="translate(${c.x.toFixed(2)},${c.y.toFixed(2)})">`,
+          `<circle cx="0" cy="0" r="3.4" fill="transparent"/>`,
+          `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`,
+          `</g>`
+        );
+      }
     }
   }
 

@@ -4,7 +4,15 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Main Floor Plan Modifier</title>
-  <link rel="stylesheet" href="./style.css?v=7" />
+  <link rel="stylesheet" href="./style.css?v=12" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
 <div class="app">
@@ -30,6 +38,8 @@
       <button class="btn" id="btnRedo" title="Redo (Ctrl+Y)" disabled>↷ <span class="hide-xs">Redo</span></button>
       <button class="btn primary" id="btnSave" title="Save active version (Ctrl+S)">Save</button>
       <button class="btn" id="btnSaveAs" title="Save As new version">Save As</button>
+      <button class="btn tool-search-trigger" id="btnToolSearch" type="button" title="Search all tools, cabinets, appliances &amp; actions (Ctrl+K or /)">🔍 <span class="hide-xs">Search</span> <kbd class="hide-mobile">Ctrl+K</kbd></button>
+      <button class="btn accent-3d" id="btnView3D" title="Live 3D Farmhouse View (synced with 2D edits)">3D View</button>
     </div>
 
     <button class="btn mobile-menu-btn" id="btnMobileMenu" type="button" aria-expanded="false">☰</button>
@@ -40,6 +50,7 @@
         <label class="toggle-chip"><input type="checkbox" id="chkGhost" /><span>Original Walls</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkShowAreas" checked /><span>Room Areas</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkWallDims" checked /><span>Wall Dims</span></label>
+        <label class="toggle-chip"><input type="checkbox" id="chkFixtureDims" checked /><span>Item Dims</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkAnnotations" checked /><span>Notes</span></label>
         <select id="unitMode" class="select-compact" title="Measurement Units">
           <option value="both">m + ft/in</option>
@@ -168,6 +179,9 @@
       </div>
     </main>
 
+    <!-- Resizable Divider (Desktop) -->
+    <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize right pane" title="Drag to resize right pane (double-click to reset)"></div>
+
     <!-- Inspector Sidebar (Right on desktop, Collapsible Bottom Drawer on mobile) -->
     <aside class="sidebar" id="sidebar">
       <button class="sidebar-drawer-toggle" id="btnDrawerToggle" type="button" aria-expanded="false">
@@ -275,8 +289,25 @@
   </div>
 </div>
 
+<!-- Quick Tool Search / Command Palette -->
+<div class="cmd-palette-backdrop" id="toolSearchModal" hidden>
+  <div class="cmd-palette" role="dialog" aria-modal="true" aria-label="Search tools and fixtures">
+    <div class="cmd-input-row">
+      <span class="cmd-search-icon" aria-hidden="true">🔍</span>
+      <input type="text" id="toolSearchInput" placeholder="Search tools, chimney, cabinets, doors, 3D view…" autocomplete="off" spellcheck="false" />
+      <kbd class="cmd-kbd">Esc</kbd>
+    </div>
+    <div class="cmd-results" id="toolSearchResults" role="listbox"></div>
+    <div class="cmd-footer">
+      <span><kbd class="cmd-kbd">↑</kbd><kbd class="cmd-kbd">↓</kbd> navigate</span>
+      <span><kbd class="cmd-kbd">Enter</kbd> select</span>
+      <span><kbd class="cmd-kbd">Ctrl+K</kbd> or <kbd class="cmd-kbd">/</kbd> open</span>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script type="module" src="./app.js?v=11"></script>
+<script type="module" src="./app.js?v=32"></script>
 </body>
 </html>
