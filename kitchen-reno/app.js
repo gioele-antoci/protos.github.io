@@ -554,6 +554,22 @@ function renderFeedbackCard() {
     btns.className = "row";
     btns.style.gap = "4px";
 
+    const editNote = (e) => {
+      if (e) e.stopPropagation();
+      const next = prompt("Edit note:", ann.text || "");
+      if (next === null) return;
+      pushUndo();
+      ann.text = next.trim();
+      state.selected = { type: "annotation", id: ann.id };
+      renderAll();
+    };
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "btn small";
+    editBtn.textContent = "✎";
+    editBtn.title = "Edit note text";
+    editBtn.addEventListener("click", editNote);
+
     const resBtn = document.createElement("button");
     resBtn.className = "btn small";
     resBtn.textContent = ann.resolved ? "↺" : "✓";
@@ -577,8 +593,9 @@ function renderFeedbackCard() {
       state.selected = { type: "annotation", id: ann.id };
       setTool("select");
     });
+    div.addEventListener("dblclick", editNote);
 
-    btns.append(resBtn, delBtn);
+    btns.append(editBtn, resBtn, delBtn);
     div.append(span, btns);
     annList.appendChild(div);
   }
@@ -3064,8 +3081,20 @@ function setupViewportEvents() {
   vp.addEventListener("pointerup", handlePointerEnd);
   vp.addEventListener("pointercancel", handlePointerEnd);
 
-  // Double-click label to rename inline
+  // Double-click label or note to edit inline
   vp.addEventListener("dblclick", (e) => {
+    const annEl = e.target.closest?.(".svg-annotation");
+    if (annEl) {
+      const ann = (state.plan.annotations || []).find((a) => a.id === annEl.dataset.id);
+      if (!ann) return;
+      const next = prompt("Edit note:", ann.text || "");
+      if (next === null) return;
+      pushUndo();
+      ann.text = next.trim();
+      state.selected = { type: "annotation", id: ann.id };
+      renderAll();
+      return;
+    }
     const labelEl = e.target.closest?.(".svg-label");
     if (!labelEl) return;
     const lbl = state.plan.labels.find((l) => l.id === labelEl.dataset.id);
@@ -3222,6 +3251,9 @@ function setupKeyboard() {
       state.measureEnd = null;
       state.selected = null;
       $("previewLayer").innerHTML = "";
+      if (state.tool !== "select") {
+        setTool("select");
+      }
       renderAll();
       return;
     }
