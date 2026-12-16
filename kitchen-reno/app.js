@@ -1,5 +1,5 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
-import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
+import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js?v=2";
 import { renderWallDimsMarkup } from "./wall_dims.js";
 import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=16";
 import {
@@ -8,7 +8,7 @@ import {
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
 } from "./annotations_and_eval.js?v=16";
-import { init3DViewer, open3DView, sync3DIfOpen } from "./viewer3d.js?v=11";
+import { init3DViewer, open3DView, sync3DIfOpen } from "./viewer3d.js?v=12";
 import {
   initStorage,
   apiLoadVersion,
@@ -62,6 +62,10 @@ const state = {
   unitMode: "both",
   showGrid: true,
   showGhost: false,
+  ghostOpacity: 0.75,
+  multiSelectedIds: new Set(),
+  _lastZoomRender: 0,
+  _zoomRaf: null,
   showAreas: loadBoolPref("fp_show_areas", true),
   showWallDims: loadBoolPref("fp_show_wall_dims", true),
   showFixtureDims: loadBoolPref("fp_show_fixture_dims", true),
@@ -258,6 +262,12 @@ function updateMobileDrawerSummary() {
         el.textContent = `Selected: ${FIXTURE_CATALOG[fx.kind]?.label || fx.kind}`;
         return;
       }
+    } else if (state.selected.type === "wall") {
+      const w = state.selected;
+      const isH = w.orientation === "horizontal";
+      const len = isH ? w.x1 - w.x0 + 1 : w.y1 - w.y0 + 1;
+      const thk = isH ? w.y1 - w.y0 + 1 : w.x1 - w.x0 + 1;
+      el.textContent = `Selected: Wall (${formatLength(len, state.scaleM, state.unitMode)} × ${formatLength(thk, state.scaleM, state.unitMode)})`;
     } else if (state.selected.type === "dim") {
       el.textContent = "Selected Measurement · Tap for options";
       return;
@@ -663,7 +673,22 @@ function renderGridLayers() {
   let wallSelHtml = "";
   if (state.selected?.type === "wall") {
     const w = state.selected;
-    wallSelHtml = `<rect x="${w.x0}" y="${w.y0}" width="${w.x1 - w.x0 + 1}" height="${w.y1 - w.y0 + 1}" fill="rgba(37, 99, 235, 0.24)" stroke="#2563EB" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`;
+    const isH = w.orientation === "horizontal";
+    const z = Math.max(1, state.zoom || 2);
+    const hr = Math.max(0.55, Math.min(2.0, 4.2 / z));
+    const hitR = Math.max(1.5, Math.min(4.0, 9.0 / z));
+    const sPt = isH ? { x: w.x0, y: (w.y0 + w.y1 + 1) / 2 } : { x: (w.x0 + w.x1 + 1) / 2, y: w.y0 };
+    const ePt = isH ? { x: w.x1 + 1, y: (w.y0 + w.y1 + 1) / 2 } : { x: (w.x0 + w.x1 + 1) / 2, y: w.y1 + 1 };
+    wallSelHtml =
+      `<rect x="${w.x0}" y="${w.y0}" width="${w.x1 - w.x0 + 1}" height="${w.y1 - w.y0 + 1}" fill="rgba(37, 99, 235, 0.22)" stroke="#2563EB" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>` +
+      `<g class="svg-wall-handle" data-end="start" transform="translate(${sPt.x.toFixed(2)},${sPt.y.toFixed(2)})" style="cursor:${isH ? "ew-resize" : "ns-resize"};" pointer-events="all">` +
+      `<circle cx="0" cy="0" r="${hitR.toFixed(2)}" fill="transparent"/>` +
+      `<circle cx="0" cy="0" r="${hr.toFixed(2)}" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
+      `</g>` +
+      `<g class="svg-wall-handle" data-end="end" transform="translate(${ePt.x.toFixed(2)},${ePt.y.toFixed(2)})" style="cursor:${isH ? "ew-resize" : "ns-resize"};" pointer-events="all">` +
+      `<circle cx="0" cy="0" r="${hitR.toFixed(2)}" fill="transparent"/>` +
+      `<circle cx="0" cy="0" r="${hr.toFixed(2)}" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
+      `</g>`;
   }
   wallsLayer.innerHTML =
     (wallD ? `<path id="walls-all" fill="#2D3748" fill-rule="evenodd" d="${wallD}"/>` : "") + wallSelHtml;
@@ -779,7 +804,9 @@ function renderFixtures() {
   );
   let html = "";
   for (const fx of sorted) {
-    const isSel = state.selected?.type === "fixture" && state.selected.id === fx.id;
+    const isSel =
+      (state.selected?.type === "fixture" && state.selected.id === fx.id) ||
+      state.multiSelectedIds.has(fx.id);
     const inner = renderFixtureInnerMarkup(fx, {
       selected: isSel,
       scaleM: state.scaleM,
@@ -826,6 +853,11 @@ function formatMeasureLength(units, scaleM = 0.05, unitMode = "both") {
 function renderDimensions() {
   const layer = $("dimensionsLayer");
   let html = "";
+  const z = Math.max(1, state.zoom || 2);
+  const fs = Math.max(1.3, Math.min(3.9, 10.5 / z));
+  const pillH = fs * 1.82;
+  const tickLen = Math.max(0.7, Math.min(2.4, 5.5 / z));
+  const dotR = Math.max(0.4, Math.min(1.2, 2.8 / z));
   for (const dim of state.plan.dimensions) {
     const isSel = state.selected?.type === "dim" && state.selected.id === dim.id;
     const dx = dim.x2 - dim.x1;
@@ -837,21 +869,21 @@ function renderDimensions() {
     const my = (dim.y1 + dim.y2) / 2;
     const ux = dx / dist;
     const uy = dy / dist;
-    const nx = -uy * 2.4;
-    const ny = ux * 2.4;
+    const nx = -uy * tickLen;
+    const ny = ux * tickLen;
 
     const stroke = isSel ? "#2563EB" : "#0F766E";
     const text = formatMeasureLength(dist, state.scaleM, state.unitMode);
-    const pillW = Math.max(26, text.length * 2.25 + 6);
+    const pillW = Math.max(fs * 6.5, text.length * fs * 0.58 + fs * 1.5);
 
     html += `<g class="svg-dim" data-id="${escapeXml(dim.id)}">`;
-    html += `<line x1="${dim.x1.toFixed(2)}" y1="${dim.y1.toFixed(2)}" x2="${dim.x2.toFixed(2)}" y2="${dim.y2.toFixed(2)}" stroke="${stroke}" stroke-width="${isSel ? 0.9 : 0.65}"/>`;
-    html += `<line x1="${(dim.x1 - nx).toFixed(2)}" y1="${(dim.y1 - ny).toFixed(2)}" x2="${(dim.x1 + nx).toFixed(2)}" y2="${(dim.y1 + ny).toFixed(2)}" stroke="${stroke}" stroke-width="0.6"/>`;
-    html += `<line x1="${(dim.x2 - nx).toFixed(2)}" y1="${(dim.y2 - ny).toFixed(2)}" x2="${(dim.x2 + nx).toFixed(2)}" y2="${(dim.y2 + ny).toFixed(2)}" stroke="${stroke}" stroke-width="0.6"/>`;
-    html += `<circle cx="${dim.x1.toFixed(2)}" cy="${dim.y1.toFixed(2)}" r="1.2" fill="${stroke}"/>`;
-    html += `<circle cx="${dim.x2.toFixed(2)}" cy="${dim.y2.toFixed(2)}" r="1.2" fill="${stroke}"/>`;
-    html += `<rect x="${(mx - pillW / 2).toFixed(2)}" y="${(my - 3.6).toFixed(2)}" width="${pillW.toFixed(2)}" height="7.2" rx="1.8" fill="#FFFFFF" fill-opacity="0.94" stroke="${stroke}" stroke-width="0.4"/>`;
-    html += `<text x="${mx.toFixed(2)}" y="${(my + 1.3).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="3.9" font-weight="600" fill="${stroke}">${escapeXml(text)}</text>`;
+    html += `<line x1="${dim.x1.toFixed(2)}" y1="${dim.y1.toFixed(2)}" x2="${dim.x2.toFixed(2)}" y2="${dim.y2.toFixed(2)}" stroke="${stroke}" stroke-width="${isSel ? 2.0 : 1.4}" vector-effect="non-scaling-stroke"/>`;
+    html += `<line x1="${(dim.x1 - nx).toFixed(2)}" y1="${(dim.y1 - ny).toFixed(2)}" x2="${(dim.x1 + nx).toFixed(2)}" y2="${(dim.y1 + ny).toFixed(2)}" stroke="${stroke}" stroke-width="1.3" vector-effect="non-scaling-stroke"/>`;
+    html += `<line x1="${(dim.x2 - nx).toFixed(2)}" y1="${(dim.y2 - ny).toFixed(2)}" x2="${(dim.x2 + nx).toFixed(2)}" y2="${(dim.y2 + ny).toFixed(2)}" stroke="${stroke}" stroke-width="1.3" vector-effect="non-scaling-stroke"/>`;
+    html += `<circle cx="${dim.x1.toFixed(2)}" cy="${dim.y1.toFixed(2)}" r="${dotR.toFixed(2)}" fill="${stroke}"/>`;
+    html += `<circle cx="${dim.x2.toFixed(2)}" cy="${dim.y2.toFixed(2)}" r="${dotR.toFixed(2)}" fill="${stroke}"/>`;
+    html += `<rect x="${(mx - pillW / 2).toFixed(2)}" y="${(my - pillH / 2).toFixed(2)}" width="${pillW.toFixed(2)}" height="${pillH.toFixed(2)}" rx="${(fs * 0.45).toFixed(2)}" fill="#FFFFFF" fill-opacity="0.94" stroke="${stroke}" stroke-width="${isSel ? 1.5 : 1.0}" vector-effect="non-scaling-stroke"/>`;
+    html += `<text x="${mx.toFixed(2)}" y="${(my + fs * 0.34).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${fs.toFixed(2)}" font-weight="600" fill="${stroke}">${escapeXml(text)}</text>`;
     html += `</g>`;
   }
   layer.innerHTML = html;
@@ -883,16 +915,19 @@ function renderLabels() {
     // Subtle transparent hit-padding makes dragging easy on touchscreens
     html += `<rect x="${(-rx - 2).toFixed(2)}" y="${(-ry - 2).toFixed(2)}" width="${(rx * 2 + 4).toFixed(2)}" height="${(ry * 2 + 4).toFixed(2)}" fill="transparent"/>`;
     html += `<g transform="scale(${scale.toFixed(3)})">`;
-    html += `<rect x="${(-w / 2).toFixed(2)}" y="${(-h / 2).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="2" fill="rgba(255,255,255,0.86)" stroke="${stroke}" stroke-width="${isSel ? 0.8 : 0.35}"/>`;
+    html += `<rect x="${(-w / 2).toFixed(2)}" y="${(-h / 2).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="2" fill="rgba(255,255,255,0.86)" stroke="${stroke}" stroke-width="${isSel ? 1.5 : 0.9}" vector-effect="non-scaling-stroke"/>`;
     html += `<text x="0" y="${showArea ? -0.9 : 1.5}" text-anchor="middle" font-family="sans-serif" font-size="4.4" font-weight="700" fill="#1E293B">${escapeXml(displayText)}</text>`;
     if (showArea) {
       html += `<text x="0" y="3.8" text-anchor="middle" font-family="sans-serif" font-size="3.3" font-weight="500" fill="#475569">${escapeXml(areaText)}</text>`;
     }
     html += `</g>`;
     if (isSel) {
+      const z = Math.max(1, state.zoom || 2);
+      const hr = Math.max(0.45, Math.min(1.8, 3.8 / z));
+      const hitR = Math.max(1.2, Math.min(3.4, 8.5 / z));
       html += `<g class="svg-label-resize" data-id="${escapeXml(lbl.id)}" transform="translate(${rx.toFixed(2)},${ry.toFixed(2)})">`;
-      html += `<circle cx="0" cy="0" r="3.2" fill="transparent"/>`;
-      html += `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`;
+      html += `<circle cx="0" cy="0" r="${hitR.toFixed(2)}" fill="transparent"/>`;
+      html += `<circle cx="0" cy="0" r="${hr.toFixed(2)}" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`;
       html += `</g>`;
     }
     html += `</g>`;
@@ -1083,9 +1118,16 @@ function renderContextPanel() {
           );
           renderOpenings();
         };
-        $("inspWidth").addEventListener("input", (e) => applyOpWidthUnits(e.target.value));
+        let pushedOpWUndo = false;
+        $("inspWidth").addEventListener("input", (e) => {
+          if (!pushedOpWUndo) {
+            pushUndo();
+            pushedOpWUndo = true;
+          }
+          applyOpWidthUnits(e.target.value);
+        });
         $("inspWidth").addEventListener("change", () => {
-          pushUndo();
+          pushedOpWUndo = false;
           renderSidebar();
         });
         $("inspWidthNum").addEventListener("change", (e) => {
@@ -1302,9 +1344,17 @@ function renderContextPanel() {
           $("inspFxHNum").value = String(uToDisp(fx.h));
           renderFixtures();
         };
-        $("inspFxW").addEventListener("input", (e) => applyFxWUnits(e.target.value));
+        let pushedFxWUndo = false;
+        let pushedFxHUndo = false;
+        $("inspFxW").addEventListener("input", (e) => {
+          if (!pushedFxWUndo) {
+            pushUndo();
+            pushedFxWUndo = true;
+          }
+          applyFxWUnits(e.target.value);
+        });
         $("inspFxW").addEventListener("change", () => {
-          pushUndo();
+          pushedFxWUndo = false;
           renderAll();
         });
         $("inspFxWNum").addEventListener("change", (e) => {
@@ -1312,9 +1362,15 @@ function renderContextPanel() {
           applyFxWUnits(dispToU(e.target.value));
           renderAll();
         });
-        $("inspFxH").addEventListener("input", (e) => applyFxHUnits(e.target.value));
+        $("inspFxH").addEventListener("input", (e) => {
+          if (!pushedFxHUndo) {
+            pushUndo();
+            pushedFxHUndo = true;
+          }
+          applyFxHUnits(e.target.value);
+        });
         $("inspFxH").addEventListener("change", () => {
-          pushUndo();
+          pushedFxHUndo = false;
           renderAll();
         });
         $("inspFxHNum").addEventListener("change", (e) => {
@@ -2143,7 +2199,17 @@ function updateStageTransform() {
   const vh = h / state.zoom;
   svg.setAttribute("viewBox", `${vx.toFixed(3)} ${vy.toFixed(3)} ${vw.toFixed(3)} ${vh.toFixed(3)}`);
   $("zoomPct").textContent = `${Math.round(state.zoom * 100)}%`;
-  if (state.selected?.type === "fixture") renderFixtures();
+  const ratio = state._lastZoomRender ? Math.abs(state.zoom - state._lastZoomRender) / state._lastZoomRender : 1;
+  if (ratio > 0.06 && !state._zoomRaf) {
+    state._zoomRaf = requestAnimationFrame(() => {
+      state._zoomRaf = null;
+      state._lastZoomRender = state.zoom;
+      if (state.selected?.type === "fixture" || state.multiSelectedIds.size) renderFixtures();
+      if (state.selected?.type === "label") renderLabels();
+      if (state.selected?.type === "wall") renderGrid();
+      if (state.plan?.dimensions?.length) renderDimensions();
+    });
+  }
 }
 
 function fitBoxToViewport(bx, by, bw, bh, pad = 28) {
@@ -2260,12 +2326,15 @@ function deleteItem(type, id) {
 function drawLiveDimensionPill(x1, y1, x2, y2, color = "#2563EB") {
   const dist = Math.hypot(x2 - x1, y2 - y1);
   const text = formatMeasureLength(dist, state.scaleM, state.unitMode);
+  const z = Math.max(1, state.zoom || 2);
+  const fs = Math.max(1.3, Math.min(3.9, 10.5 / z));
+  const ph = fs * 1.85;
+  const pw = Math.max(fs * 6.5, text.length * fs * 0.58 + fs * 1.6);
   const mx = (x1 + x2) / 2;
-  const my = (y1 + y2) / 2 - 7;
-  const pw = Math.max(26, text.length * 2.3 + 6);
+  const my = (y1 + y2) / 2 - ph * 0.95;
   return `
-    <rect x="${(mx - pw / 2).toFixed(2)}" y="${(my - 3.6).toFixed(2)}" width="${pw.toFixed(2)}" height="7.2" rx="1.8" fill="#0F172A" fill-opacity="0.9"/>
-    <text x="${mx.toFixed(2)}" y="${(my + 1.3).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="3.9" font-weight="600" fill="#FFFFFF">${escapeXml(text)}</text>
+    <rect x="${(mx - pw / 2).toFixed(2)}" y="${(my - ph / 2).toFixed(2)}" width="${pw.toFixed(2)}" height="${ph.toFixed(2)}" rx="${(fs * 0.45).toFixed(2)}" fill="#0F172A" fill-opacity="0.9"/>
+    <text x="${mx.toFixed(2)}" y="${(my + fs * 0.34).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${fs.toFixed(2)}" font-weight="600" fill="#FFFFFF">${escapeXml(text)}</text>
   `;
 }
 
@@ -2546,9 +2615,40 @@ function renderWallDistancesMarkup(fx) {
   const tick = Math.max(0.6, Math.min(2.0, 4.5 / z));
   const parts = [];
 
-  const drawDim = (ax, ay, bx, by, dist) => {
+  // Also check nearest opposing base fixtures for live walkway clearance!
+  let leftFx = null, rightFx = null, topFx = null, bottomFx = null;
+  if (fx.kind !== "upper_cabinet") {
+    for (const o of state.plan?.fixtures || []) {
+      if (o.id === fx.id || o.kind === "upper_cabinet" || state.multiSelectedIds.has(o.id)) continue;
+      const oDef = FIXTURE_CATALOG[o.kind] || FIXTURE_CATALOG.cabinet;
+      const ow = o.w || oDef.w;
+      const oh = o.h || oDef.h;
+      const oRad = ((o.angle || 0) * Math.PI) / 180;
+      const oc = Math.abs(Math.cos(oRad));
+      const os = Math.abs(Math.sin(oRad));
+      const ohw = (ow * oc + oh * os) / 2;
+      const ohh = (ow * os + oh * oc) / 2;
+      const ox0 = o.x - ohw, ox1 = o.x + ohw, oy0 = o.y - ohh, oy1 = o.y + ohh;
+      const yOv = Math.min(y1, oy1) - Math.max(y0, oy0) > 1.5;
+      const xOv = Math.min(x1, ox1) - Math.max(x0, ox0) > 1.5;
+      if (yOv) {
+        if (ox1 <= x0 + 0.1 && (leftFx === null || ox1 > leftFx)) leftFx = ox1;
+        if (ox0 >= x1 - 0.1 && (rightFx === null || ox0 < rightFx)) rightFx = ox0;
+      }
+      if (xOv) {
+        if (oy1 <= y0 + 0.1 && (topFx === null || oy1 > topFx)) topFx = oy1;
+        if (oy0 >= y1 - 0.1 && (bottomFx === null || oy0 < bottomFx)) bottomFx = oy0;
+      }
+    }
+  }
+
+  const drawDim = (ax, ay, bx, by, dist, isFixtureGap = false) => {
     if (dist < 0.2) return;
     const lbl = formatLength(dist, state.scaleM, state.unitMode);
+    const inches = (dist * state.scaleM * 100) / 2.54;
+    const strokeCol = isFixtureGap
+      ? inches >= 36 ? "#0F766E" : inches >= 30 ? "#D97706" : "#DC2626"
+      : "#0284C7";
     const mx = (ax + bx) / 2;
     const my = (ay + by) / 2;
     const isHoriz = Math.abs(ay - by) < 0.01;
@@ -2556,21 +2656,28 @@ function renderWallDistancesMarkup(fx) {
     const boxW = lbl.length * fs * 0.58 + padX * 2;
     const boxH = fs * 1.45;
     parts.push(
-      `<line x1="${ax.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${bx.toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke" stroke-dasharray="4,2.5"/>`,
+      `<line x1="${ax.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${bx.toFixed(2)}" y2="${by.toFixed(2)}" stroke="${strokeCol}" stroke-width="1.25" vector-effect="non-scaling-stroke" stroke-dasharray="4,2.5"/>`,
       isHoriz
-        ? `<line x1="${ax.toFixed(2)}" y1="${(ay - tick).toFixed(2)}" x2="${ax.toFixed(2)}" y2="${(ay + tick).toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
-          `<line x1="${bx.toFixed(2)}" y1="${(by - tick).toFixed(2)}" x2="${bx.toFixed(2)}" y2="${(by + tick).toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`
-        : `<line x1="${(ax - tick).toFixed(2)}" y1="${ay.toFixed(2)}" x2="${(ax + tick).toFixed(2)}" y2="${ay.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
-          `<line x1="${(bx - tick).toFixed(2)}" y1="${by.toFixed(2)}" x2="${(bx + tick).toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`,
-      `<rect x="${(mx - boxW / 2).toFixed(2)}" y="${(my - boxH / 2).toFixed(2)}" width="${boxW.toFixed(2)}" height="${boxH.toFixed(2)}" rx="${(fs * 0.35).toFixed(2)}" fill="rgba(255,255,255,0.92)" stroke="#0284C7" stroke-width="1" vector-effect="non-scaling-stroke"/>`,
-      `<text x="${mx.toFixed(2)}" y="${(my + fs * 0.35).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${fs.toFixed(2)}" font-weight="700" fill="#0369A1">${escapeXml(lbl)}</text>`
+        ? `<line x1="${ax.toFixed(2)}" y1="${(ay - tick).toFixed(2)}" x2="${ax.toFixed(2)}" y2="${(ay + tick).toFixed(2)}" stroke="${strokeCol}" stroke-width="1.25" vector-effect="non-scaling-stroke"/>` +
+          `<line x1="${bx.toFixed(2)}" y1="${(by - tick).toFixed(2)}" x2="${bx.toFixed(2)}" y2="${(by + tick).toFixed(2)}" stroke="${strokeCol}" stroke-width="1.25" vector-effect="non-scaling-stroke"/>`
+        : `<line x1="${(ax - tick).toFixed(2)}" y1="${ay.toFixed(2)}" x2="${(ax + tick).toFixed(2)}" y2="${ay.toFixed(2)}" stroke="${strokeCol}" stroke-width="1.25" vector-effect="non-scaling-stroke"/>` +
+          `<line x1="${(bx - tick).toFixed(2)}" y1="${by.toFixed(2)}" x2="${(bx + tick).toFixed(2)}" y2="${by.toFixed(2)}" stroke="${strokeCol}" stroke-width="1.25" vector-effect="non-scaling-stroke"/>`,
+      `<rect x="${(mx - boxW / 2).toFixed(2)}" y="${(my - boxH / 2).toFixed(2)}" width="${boxW.toFixed(2)}" height="${boxH.toFixed(2)}" rx="${(fs * 0.35).toFixed(2)}" fill="rgba(255,255,255,0.94)" stroke="${strokeCol}" stroke-width="1" vector-effect="non-scaling-stroke"/>`,
+      `<text x="${mx.toFixed(2)}" y="${(my + fs * 0.35).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${fs.toFixed(2)}" font-weight="700" fill="${strokeCol}">${escapeXml(lbl)}</text>`
     );
   };
 
-  if (leftWall !== null) drawDim(leftWall, cy, x0, cy, x0 - leftWall);
-  if (rightWall !== null) drawDim(x1, cy, rightWall, cy, rightWall - x1);
-  if (topWall !== null) drawDim(cx, topWall, cx, y0, y0 - topWall);
-  if (bottomWall !== null) drawDim(cx, y1, cx, bottomWall, bottomWall - y1);
+  if (leftFx !== null && (leftWall === null || leftFx > leftWall)) drawDim(leftFx, cy, x0, cy, x0 - leftFx, true);
+  else if (leftWall !== null) drawDim(leftWall, cy, x0, cy, x0 - leftWall, false);
+
+  if (rightFx !== null && (rightWall === null || rightFx < rightWall)) drawDim(x1, cy, rightFx, cy, rightFx - x1, true);
+  else if (rightWall !== null) drawDim(x1, cy, rightWall, cy, rightWall - x1, false);
+
+  if (topFx !== null && (topWall === null || topFx > topWall)) drawDim(cx, topFx, cx, y0, y0 - topFx, true);
+  else if (topWall !== null) drawDim(cx, topWall, cx, y0, y0 - topWall, false);
+
+  if (bottomFx !== null && (bottomWall === null || bottomFx < bottomWall)) drawDim(cx, y1, cx, bottomFx, bottomFx - y1, true);
+  else if (bottomWall !== null) drawDim(cx, y1, cx, bottomWall, bottomWall - y1, false);
 
   return parts.join("");
 }
@@ -2793,11 +2900,45 @@ function setupViewportEvents() {
         }
       }
 
+      const wallHandleEl = e.target.closest?.(".svg-wall-handle");
+      if (wallHandleEl && state.selected?.type === "wall") {
+        const end = wallHandleEl.dataset.end || "end";
+        const w = state.selected;
+        state.drag = {
+          mode: "resize-wall",
+          wall: w,
+          end,
+          nx0: w.x0,
+          ny0: w.y0,
+          nx1: w.x1,
+          ny1: w.y1,
+        };
+        vp.setPointerCapture(e.pointerId);
+        return;
+      }
+
       const fxEl = e.target.closest?.(".svg-fixture");
       if (fxEl) {
         const id = fxEl.dataset.id;
         const fx = (state.plan.fixtures || []).find((f) => f.id === id);
         if (fx) {
+          if (e.shiftKey) {
+            if (state.selected?.type === "fixture" && state.selected.id) {
+              state.multiSelectedIds.add(state.selected.id);
+            }
+            if (state.multiSelectedIds.has(id)) {
+              state.multiSelectedIds.delete(id);
+            } else {
+              state.multiSelectedIds.add(id);
+            }
+            state.selected = { type: "fixture", id };
+            renderAll();
+            showToast(`${state.multiSelectedIds.size} item${state.multiSelectedIds.size === 1 ? "" : "s"} selected`);
+            return;
+          }
+          if (!state.multiSelectedIds.has(id)) {
+            state.multiSelectedIds.clear();
+          }
           state.selected = { type: "fixture", id };
           if (fx.locked) {
             renderAll();
@@ -2805,7 +2946,19 @@ function setupViewportEvents() {
             return;
           }
           pushUndo();
-          state.drag = { mode: "move-fixture", fx, offsetX: pt.x - fx.x, offsetY: pt.y - fx.y, pushedUndo: true };
+          const groupPeers = state.multiSelectedIds.size > 1
+            ? (state.plan.fixtures || [])
+                .filter((f) => state.multiSelectedIds.has(f.id) && f.id !== fx.id && !f.locked)
+                .map((f) => ({ fx: f, dx: f.x - fx.x, dy: f.y - fx.y }))
+            : [];
+          state.drag = {
+            mode: "move-fixture",
+            fx,
+            groupPeers,
+            offsetX: pt.x - fx.x,
+            offsetY: pt.y - fx.y,
+            pushedUndo: true,
+          };
           vp.setPointerCapture(e.pointerId);
           renderAll();
           return;
@@ -2837,6 +2990,7 @@ function setupViewportEvents() {
         renderAll();
         return;
       }
+      state.multiSelectedIds.clear();
       state.selected = null;
       renderAll();
       return;
@@ -3095,6 +3249,31 @@ function setupViewportEvents() {
       return;
     }
 
+    if (d.mode === "resize-wall") {
+      const w = d.wall;
+      const isH = w.orientation === "horizontal";
+      const gx = Math.max(0, Math.min(state.width - 1, Math.round(pt.x)));
+      const gy = Math.max(0, Math.min(state.height - 1, Math.round(pt.y)));
+      d.nx0 = w.x0;
+      d.ny0 = w.y0;
+      d.nx1 = w.x1;
+      d.ny1 = w.y1;
+      if (isH) {
+        if (d.end === "start") d.nx0 = Math.min(w.x1, gx);
+        else d.nx1 = Math.max(w.x0, gx - 1);
+      } else {
+        if (d.end === "start") d.ny0 = Math.min(w.y1, gy);
+        else d.ny1 = Math.max(w.y0, gy - 1);
+      }
+      const rx = d.nx0, ry = d.ny0, rw = d.nx1 - d.nx0 + 1, rh = d.ny1 - d.ny0 + 1;
+      const p1 = isH ? [rx, ry + rh / 2] : [rx + rw / 2, ry];
+      const p2 = isH ? [rx + rw, ry + rh / 2] : [rx + rw / 2, ry + rh];
+      $("previewLayer").innerHTML =
+        `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="rgba(37, 99, 235, 0.32)" stroke="#2563EB" stroke-width="1.6" vector-effect="non-scaling-stroke"/>` +
+        drawLiveDimensionPill(p1[0], p1[1], p2[0], p2[1], "#2563EB");
+      return;
+    }
+
     if (d.mode === "move-fixture") {
       const rawX = pt.x - d.offsetX;
       const rawY = pt.y - d.offsetY;
@@ -3108,6 +3287,12 @@ function setupViewportEvents() {
         d.fx.y = snapped.y;
         $("previewLayer").innerHTML =
           renderMagneticGuidesMarkup(snapped.guides) + renderWallDistancesMarkup(d.fx);
+      }
+      if (d.groupPeers?.length) {
+        for (const p of d.groupPeers) {
+          p.fx.x = d.fx.x + p.dx;
+          p.fx.y = d.fx.y + p.dy;
+        }
       }
       renderFixtures();
       return;
@@ -3358,6 +3543,9 @@ function setupViewportEvents() {
           renderAll();
         }
       }
+    } else if (d.mode === "resize-wall") {
+      $("previewLayer").innerHTML = "";
+      applyWallSegmentEdit(d.wall, d.nx0, d.ny0, d.nx1, d.ny1);
     } else if (
       d.mode === "move-opening" ||
       d.mode === "move-label" ||
@@ -3540,10 +3728,17 @@ function setupKeyboard() {
       $("viewport").classList.add("panning");
       return;
     }
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      $("shortcutsModal")?.classList.toggle("open");
+      return;
+    }
     if (e.key === "Escape") {
+      $("shortcutsModal")?.classList.remove("open");
       state.measureStart = null;
       state.measureEnd = null;
       state.selected = null;
+      state.multiSelectedIds.clear();
       $("previewLayer").innerHTML = "";
       if (state.tool !== "select") {
         setTool("select");
@@ -3553,8 +3748,65 @@ function setupKeyboard() {
     }
     if ((e.key === "Delete" || e.key === "Backspace") && state.selected) {
       e.preventDefault();
-      deleteItem(state.selected.type, state.selected.id);
+      if (state.selected.type === "wall") {
+        const w = state.selected;
+        applyWallSegmentEdit(w, w.x0, w.y0, w.x1, w.y1, true);
+      } else if (state.selected.type === "fixture" && state.multiSelectedIds.size > 1) {
+        pushUndo();
+        state.plan.fixtures = (state.plan.fixtures || []).filter((f) => !state.multiSelectedIds.has(f.id));
+        state.multiSelectedIds.clear();
+        state.selected = null;
+        renderAll();
+      } else {
+        deleteItem(state.selected.type, state.selected.id);
+      }
       return;
+    }
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && state.selected) {
+      e.preventDefault();
+      const dxSign = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      const dySign = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+      if (state.selected.type === "wall") {
+        const w = state.selected;
+        applyWallSegmentEdit(w, w.x0 + dxSign, w.y0 + dySign, w.x1 + dxSign, w.y1 + dySign);
+        return;
+      }
+      const step = e.shiftKey ? 0.25 : 0.5;
+      if (state.selected.type === "fixture") {
+        const targets =
+          state.multiSelectedIds.size > 1
+            ? (state.plan.fixtures || []).filter((f) => state.multiSelectedIds.has(f.id) && !f.locked)
+            : (state.plan.fixtures || []).filter((f) => f.id === state.selected.id && !f.locked);
+        if (targets.length) {
+          pushUndo();
+          for (const f of targets) {
+            f.x = Math.round((f.x + dxSign * step) * 100) / 100;
+            f.y = Math.round((f.y + dySign * step) * 100) / 100;
+          }
+          renderAll();
+        }
+        return;
+      }
+      if (state.selected.type === "opening") {
+        const op = state.plan.openings.find((o) => o.id === state.selected.id);
+        if (op) {
+          pushUndo();
+          op.x += dxSign * step;
+          op.y += dySign * step;
+          renderAll();
+        }
+        return;
+      }
+      if (state.selected.type === "label") {
+        const lbl = state.plan.labels.find((l) => l.id === state.selected.id);
+        if (lbl) {
+          pushUndo();
+          lbl.x += dxSign * step;
+          lbl.y += dySign * step;
+          renderAll();
+        }
+        return;
+      }
     }
     if (e.key.toLowerCase() === "r" && state.tool === "fixture") {
       e.preventDefault();
@@ -3941,8 +4193,18 @@ function renderVersionsManager() {
     const meta = document.createElement("div");
     meta.className = "version-card-meta";
     const ts = v.updatedAt ? new Date(v.updatedAt).toLocaleString() : "";
+    const extraBits = [];
+    if (isActive && state.plan) {
+      const fxCount = (state.plan.fixtures || []).length;
+      const issueCount = (state.lastEval?.issues || []).length;
+      extraBits.push(`${fxCount} items`);
+      if (issueCount > 0) extraBits.push(`⚠ ${issueCount}`);
+      else extraBits.push("✓ 0 issues");
+    } else if (v.locked) {
+      extraBits.push("Read-only");
+    }
     const tsSpan = document.createElement("span");
-    tsSpan.textContent = ts;
+    tsSpan.textContent = [ts, ...extraBits].filter(Boolean).join(" · ");
 
     const actions = document.createElement("div");
     actions.className = "version-card-actions";
@@ -4086,7 +4348,28 @@ async function init() {
   $("chkGhost").addEventListener("change", (e) => {
     state.showGhost = e.target.checked;
     $("ghostLayer").style.display = state.showGhost ? "block" : "none";
+    if ($("ghostOpacityWrap")) $("ghostOpacityWrap").style.display = state.showGhost ? "inline-flex" : "none";
   });
+  if ($("ghostOpacity")) {
+    $("ghostOpacity").addEventListener("input", (e) => {
+      state.ghostOpacity = Math.max(0.15, Math.min(1, Number(e.target.value) / 100));
+      $("ghostLayer").style.opacity = String(state.ghostOpacity);
+    });
+  }
+  if ($("btnShortcuts")) {
+    $("btnShortcuts").addEventListener("click", () => $("shortcutsModal")?.classList.add("open"));
+  }
+  if ($("btnCloseShortcutsModal")) {
+    $("btnCloseShortcutsModal").addEventListener("click", () => $("shortcutsModal")?.classList.remove("open"));
+  }
+  if ($("btnDoneShortcutsModal")) {
+    $("btnDoneShortcutsModal").addEventListener("click", () => $("shortcutsModal")?.classList.remove("open"));
+  }
+  if ($("shortcutsModal")) {
+    $("shortcutsModal").addEventListener("click", (e) => {
+      if (e.target.id === "shortcutsModal") $("shortcutsModal").classList.remove("open");
+    });
+  }
   $("chkShowAreas").checked = state.showAreas;
   $("chkShowAreas").addEventListener("change", (e) => {
     state.showAreas = e.target.checked;
@@ -4542,12 +4825,17 @@ async function init() {
 
   init3DViewer(() => {
     const activeVer = (state.versions || []).find((v) => v.id === state.activeVersionId);
+    const selectedFixture =
+      state.selected?.type === "fixture"
+        ? (state.plan?.fixtures || []).find((f) => f.id === state.selected.id) || null
+        : null;
     return {
       grid: state.grid,
       width: state.width,
       height: state.height,
       scaleM: state.scaleM,
       plan: state.plan,
+      selectedFixture,
       versionName: activeVer?.name || state.plan?.title || "Active Plan",
     };
   });
