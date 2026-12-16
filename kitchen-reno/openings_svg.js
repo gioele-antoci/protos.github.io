@@ -161,7 +161,7 @@ export function renderOpeningInnerMarkup(op, { selected = false, ghost = false }
 
   if (selected) {
     parts.push(
-      `<rect x="${(-halfW - 1.5).toFixed(2)}" y="${(-halfT - 1.5).toFixed(2)}" width="${(w + 3).toFixed(2)}" height="${(t + 3).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="0.65" stroke-dasharray="2,1.2"/>`
+      `<rect x="${(-halfW - 1.2).toFixed(2)}" y="${(-halfT - 1.2).toFixed(2)}" width="${(w + 2.4).toFixed(2)}" height="${(t + 2.4).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="1.4" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`
     );
   }
 
