@@ -695,6 +695,26 @@ function renderOpenings() {
   layer.innerHTML = html;
 }
 
+function formatMeasureLength(units, scaleM = 0.05, unitMode = "both") {
+  const meters = units * scaleM;
+  const cm = Math.round(meters * 100);
+  const totalInRaw = meters / 0.0254;
+  const totalInHalf = Math.round(totalInRaw * 2) / 2;
+  const inStr = `${Number.isInteger(totalInHalf) ? totalInHalf : totalInHalf.toFixed(1)}"`;
+
+  let ft = Math.floor(totalInRaw / 12);
+  let inch = Math.round(totalInRaw - ft * 12);
+  if (inch === 12) {
+    ft += 1;
+    inch = 0;
+  }
+  const ftInStr = `${ft}' ${inch}"`;
+
+  if (unitMode === "metric") return `${cm} cm`;
+  if (unitMode === "imperial") return totalInRaw >= 12 ? `${inStr} (${ftInStr})` : inStr;
+  return totalInRaw >= 12 ? `${cm} cm · ${inStr} (${ftInStr})` : `${cm} cm · ${inStr}`;
+}
+
 function renderDimensions() {
   const layer = $("dimensionsLayer");
   let html = "";
@@ -713,8 +733,8 @@ function renderDimensions() {
     const ny = ux * 2.4;
 
     const stroke = isSel ? "#2563EB" : "#0F766E";
-    const text = formatLength(dist, state.scaleM, state.unitMode);
-    const pillW = Math.max(24, text.length * 2.25 + 6);
+    const text = formatMeasureLength(dist, state.scaleM, state.unitMode);
+    const pillW = Math.max(26, text.length * 2.25 + 6);
 
     html += `<g class="svg-dim" data-id="${escapeXml(dim.id)}">`;
     html += `<line x1="${dim.x1.toFixed(2)}" y1="${dim.y1.toFixed(2)}" x2="${dim.x2.toFixed(2)}" y2="${dim.y2.toFixed(2)}" stroke="${stroke}" stroke-width="${isSel ? 0.9 : 0.65}"/>`;
@@ -2064,7 +2084,7 @@ function deleteItem(type, id) {
 
 function drawLiveDimensionPill(x1, y1, x2, y2, color = "#2563EB") {
   const dist = Math.hypot(x2 - x1, y2 - y1);
-  const text = formatLength(dist, state.scaleM, state.unitMode);
+  const text = formatMeasureLength(dist, state.scaleM, state.unitMode);
   const mx = (x1 + x2) / 2;
   const my = (y1 + y2) / 2 - 7;
   const pw = Math.max(26, text.length * 2.3 + 6);
