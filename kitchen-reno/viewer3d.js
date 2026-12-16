@@ -282,10 +282,12 @@ function buildOverlayDom() {
     <div class="fp3d-hud-bottom">
       <div class="fp3d-cam-bar" role="group" aria-label="3D Camera Presets">
         <button class="fp3d-cam-btn active" data-cam="hero" type="button">Hero View</button>
+        <button class="fp3d-cam-btn" data-cam="eye" type="button">Eye-Level</button>
         <button class="fp3d-cam-btn" data-cam="south" type="button">South Wall</button>
         <button class="fp3d-cam-btn" data-cam="west" type="button">West Wall</button>
         <button class="fp3d-cam-btn" data-cam="north" type="button">North Wall</button>
         <button class="fp3d-cam-btn" data-cam="top" type="button">Top-Down</button>
+        <button class="fp3d-cam-btn" data-cam="focus" type="button" title="Fly camera to the item currently selected in 2D">Focus Selected</button>
       </div>
       <div class="fp3d-hint">Drag to orbit · Scroll / pinch to zoom · Live from your 2D floorplan</div>
     </div>
@@ -741,13 +743,25 @@ function rebuild3DFromPlan() {
 
 function getCameraPresets() {
   const b = kitchenBounds;
-  return {
+  const presets = {
     hero:  { pos: [b.cx + 0.9, 1.82, b.minZ + 0.65], target: [b.cx, 1.08, b.maxZ - 0.7] },
+    eye:   { pos: [b.minX + 1.1, 1.65, b.maxZ - 0.9], target: [b.maxX + 1.4, 1.42, b.cz] },
     south: { pos: [b.cx, 1.48, b.cz + 0.6], target: [b.cx, 1.02, b.maxZ - 0.1] },
     west:  { pos: [b.cx + 0.8, 1.55, b.cz + 0.5], target: [b.minX + 0.3, 1.12, b.cz + 0.4] },
     north: { pos: [b.cx, 1.62, b.maxZ - 0.8], target: [b.cx, 1.08, b.minZ + 0.3] },
     top:   { pos: [b.cx, scopeMode === "whole" ? 16.0 : 8.8, b.cz + 0.2], target: [b.cx, 0, b.cz] }
   };
+  const snap = getSnapshot ? getSnapshot() : null;
+  if (snap?.selectedFixture) {
+    const scaleM = snap.scaleM || 0.05;
+    const fxX = snap.selectedFixture.x * scaleM;
+    const fxZ = snap.selectedFixture.y * scaleM;
+    presets.focus = {
+      pos: [fxX + 1.65, 1.65, fxZ + 1.65],
+      target: [fxX, 0.95, fxZ]
+    };
+  }
+  return presets;
 }
 
 function flyToPreset(key) {
