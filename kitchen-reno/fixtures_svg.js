@@ -166,7 +166,7 @@ export function getFixtureZOrder(kind) {
 /**
  * Render local-coordinate SVG markup for a placed fixture centered at (0,0).
  */
-export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05, hasIssue = false, showDims = true } = {}) {
+export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, scaleM = 0.05, hasIssue = false, showDims = true, zoom = 2 } = {}) {
   const meta = FIXTURE_CATALOG[fx.kind] || FIXTURE_CATALOG.cabinet;
   const w = fx.w || meta.w;
   const h = fx.h || meta.h;
@@ -197,8 +197,11 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
       : fx.kind === "countertop_cabinet"
       ? ' stroke-dasharray="3.2,1.1,0.9,1.1"'
       : "";
+  const bodyStrokeAttr = selected
+    ? 'stroke-width="1.4" vector-effect="non-scaling-stroke"'
+    : 'stroke-width="0.55"';
   parts.push(
-    `<rect x="${(-hw).toFixed(2)}" y="${(-hh).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="0.8" fill="${escapeXml(fill)}" stroke="${stroke}" stroke-width="${selected ? 0.8 : 0.55}"${bodyDash}${op}/>`
+    `<rect x="${(-hw).toFixed(2)}" y="${(-hh).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="0.8" fill="${escapeXml(fill)}" stroke="${stroke}" ${bodyStrokeAttr}${bodyDash}${op}/>`
   );
 
   // Kind-specific CAD details (front is +hh side)
@@ -400,7 +403,7 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
 
   if (hasIssue && !ghost) {
     parts.push(
-      `<rect x="${(-hw - 0.8).toFixed(2)}" y="${(-hh - 0.8).toFixed(2)}" width="${(w + 1.6).toFixed(2)}" height="${(h + 1.6).toFixed(2)}" fill="rgba(239,68,68,0.12)" stroke="#EF4444" stroke-width="0.7" stroke-dasharray="1.8,1"/>`
+      `<rect x="${(-hw - 0.8).toFixed(2)}" y="${(-hh - 0.8).toFixed(2)}" width="${(w + 1.6).toFixed(2)}" height="${(h + 1.6).toFixed(2)}" fill="rgba(239,68,68,0.12)" stroke="#EF4444" stroke-width="1.4" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`
     );
   }
 
@@ -412,21 +415,25 @@ export function renderFixtureInnerMarkup(fx, { selected = false, ghost = false, 
   }
 
   if (selected && !ghost) {
+    const z = Math.max(1, zoom || 2);
+    const selPad = Math.max(0.25, Math.min(1.2, 2.2 / z));
+    const handleR = Math.max(0.45, Math.min(1.8, 3.8 / z));
+    const hitR = Math.max(1.2, Math.min(3.4, 8.5 / z));
     parts.push(
-      `<rect x="${(-hw - 1.2).toFixed(2)}" y="${(-hh - 1.2).toFixed(2)}" width="${(w + 2.4).toFixed(2)}" height="${(h + 2.4).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="0.6" stroke-dasharray="2,1.2"/>`
+      `<rect x="${(-hw - selPad).toFixed(2)}" y="${(-hh - selPad).toFixed(2)}" width="${(w + selPad * 2).toFixed(2)}" height="${(h + selPad * 2).toFixed(2)}" fill="none" stroke="#2563EB" stroke-width="1.35" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`
     );
     if (!fx.locked) {
       const corners = [
-        { key: "nw", x: -hw - 1.2, y: -hh - 1.2 },
-        { key: "ne", x: hw + 1.2, y: -hh - 1.2 },
-        { key: "se", x: hw + 1.2, y: hh + 1.2 },
-        { key: "sw", x: -hw - 1.2, y: hh + 1.2 },
+        { key: "nw", x: -hw - selPad, y: -hh - selPad },
+        { key: "ne", x: hw + selPad, y: -hh - selPad },
+        { key: "se", x: hw + selPad, y: hh + selPad },
+        { key: "sw", x: -hw - selPad, y: hh + selPad },
       ];
       for (const c of corners) {
         parts.push(
           `<g class="svg-fixture-resize" data-id="${escapeXml(fx.id)}" data-corner="${c.key}" transform="translate(${c.x.toFixed(2)},${c.y.toFixed(2)})">`,
-          `<circle cx="0" cy="0" r="3.4" fill="transparent"/>`,
-          `<circle cx="0" cy="0" r="1.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="0.5"/>`,
+          `<circle cx="0" cy="0" r="${hitR.toFixed(2)}" fill="transparent"/>`,
+          `<circle cx="0" cy="0" r="${handleR.toFixed(2)}" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`,
           `</g>`
         );
       }
