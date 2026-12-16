@@ -446,6 +446,19 @@ function renderQuickSelectionBar() {
     return;
   }
 
+  if (state.selected.type === "wall") {
+    const w = state.selected;
+    const isHoriz = w.orientation === "horizontal";
+    const curLen = isHoriz ? w.x1 - w.x0 + 1 : w.y1 - w.y0 + 1;
+    const curThk = isHoriz ? w.y1 - w.y0 + 1 : w.x1 - w.x0 + 1;
+    bar.innerHTML = `
+      <span class="quick-sel-title">Wall (${formatLength(curLen, state.scaleM, state.unitMode)} × ${formatLength(curThk, state.scaleM, state.unitMode)})</span>
+      <button class="btn small danger-outline" id="qsDel">Delete</button>
+    `;
+    $("qsDel").addEventListener("click", () => applyWallSegmentEdit(w, w.x0, w.y0, w.x1, w.y1, true));
+    return;
+  }
+
   if (state.selected.type === "dim") {
     const dim = state.plan.dimensions.find((d) => d.id === state.selected.id);
     if (!dim) {
@@ -647,9 +660,104 @@ function renderGridLayers() {
 
   const wallsLayer = $("wallsLayer");
   const wallD = traceGridLayerPath(state.grid, state.width, state.height, WALL_CODE);
-  wallsLayer.innerHTML = wallD
-    ? `<path id="walls-all" fill="#2D3748" fill-rule="evenodd" d="${wallD}"/>`
-    : "";
+  let wallSelHtml = "";
+  if (state.selected?.type === "wall") {
+    const w = state.selected;
+    wallSelHtml = `<rect x="${w.x0}" y="${w.y0}" width="${w.x1 - w.x0 + 1}" height="${w.y1 - w.y0 + 1}" fill="rgba(37, 99, 235, 0.24)" stroke="#2563EB" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`;
+  }
+  wallsLayer.innerHTML =
+    (wallD ? `<path id="walls-all" fill="#2D3748" fill-rule="evenodd" d="${wallD}"/>` : "") + wallSelHtml;
+}
+
+function detectWallSegmentAt(gx, gy) {
+  const isW = (x, y) =>
+    x >= 0 && y >= 0 && x < state.width && y < state.height && state.grid[y * state.width + x] === WALL_CODE;
+  let sx = gx;
+  let sy = gy;
+  if (!isW(sx, sy)) {
+    const nbrs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const hit = nbrs.find(([dx, dy]) => isW(gx + dx, gy + dy));
+    if (!hit) return null;
+    sx = gx + hit[0];
+    sy = gy + hit[1];
+  }
+  let hL = sx;
+  while (hL > 0 && isW(hL - 1, sy)) hL--;
+  let hR = sx;
+  while (hR + 1 < state.width && isW(hR + 1, sy)) hR++;
+  let vT = sy;
+  while (vT > 0 && isW(sx, vT - 1)) vT--;
+  let vB = sy;
+  while (vB + 1 < state.height && isW(sx, vB + 1)) vB++;
+
+  const hSpan = hR - hL + 1;
+  const vSpan = vB - vT + 1;
+  if (hSpan >= vSpan) {
+    const tT = Math.max(vT, sy - 4);
+    const tB = Math.min(vB, sy + 4);
+    return { type: "wall", x0: hL, y0: tT, x1: hR, y1: tB, orientation: "horizontal" };
+  }
+  const tL = Math.max(hL, sx - 4);
+  const tR = Math.min(hR, sx + 4);
+  return { type: "wall", x0: tL, y0: vT, x1: tR, y1: vB, orientation: "vertical" };
+}
+
+function findAdjacentFloorCodeForRect(x0, y0, x1, y1) {
+  const counts = {};
+  const check = (x, y) => {
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) return;
+    const c = state.grid[y * state.width + x];
+    if (c !== WALL_CODE && c !== OUTSIDE_CODE) counts[c] = (counts[c] || 0) + 1;
+  };
+  for (let x = x0; x <= x1; x++) {
+    check(x, y0 - 1);
+    check(x, y1 + 1);
+  }
+  for (let y = y0; y <= y1; y++) {
+    check(x0 - 1, y);
+    check(x1 + 1, y);
+  }
+  let best = "f".charCodeAt(0);
+  let bestN = 0;
+  for (const [c, n] of Object.entries(counts)) {
+    if (n > bestN) {
+      bestN = n;
+      best = Number(c);
+    }
+  }
+  return best;
+}
+
+function applyWallSegmentEdit(wall, nx0, ny0, nx1, ny1, deleteWall = false) {
+  pushUndo();
+  const floorCode = findAdjacentFloorCodeForRect(wall.x0, wall.y0, wall.x1, wall.y1);
+  for (let y = wall.y0; y <= wall.y1; y++) {
+    for (let x = wall.x0; x <= wall.x1; x++) {
+      if (x >= 0 && y >= 0 && x < state.width && y < state.height && state.grid[y * state.width + x] === WALL_CODE) {
+        state.grid[y * state.width + x] = floorCode;
+      }
+    }
+  }
+  if (!deleteWall) {
+    const cx0 = Math.max(0, Math.min(state.width - 1, nx0));
+    const cy0 = Math.max(0, Math.min(state.height - 1, ny0));
+    const cx1 = Math.max(cx0, Math.min(state.width - 1, nx1));
+    const cy1 = Math.max(cy0, Math.min(state.height - 1, ny1));
+    for (let y = cy0; y <= cy1; y++) {
+      for (let x = cx0; x <= cx1; x++) {
+        state.grid[y * state.width + x] = WALL_CODE;
+      }
+    }
+    wall.x0 = cx0;
+    wall.y0 = cy0;
+    wall.x1 = cx1;
+    wall.y1 = cy1;
+  } else {
+    state.selected = null;
+  }
+  syncGridToPlan();
+  markDirty();
+  renderAll();
 }
 
 function renderGhostLayer() {
@@ -1292,6 +1400,73 @@ function renderContextPanel() {
         $("inspAnnDel").addEventListener("click", () => deleteItem("annotation", ann.id));
         return;
       }
+    }
+
+    if (state.selected.type === "wall") {
+      const w = state.selected;
+      const isHoriz = w.orientation === "horizontal";
+      const curLen = isHoriz ? w.x1 - w.x0 + 1 : w.y1 - w.y0 + 1;
+      const curThk = isHoriz ? w.y1 - w.y0 + 1 : w.x1 - w.x0 + 1;
+      const isMetricOnly = state.unitMode === "metric";
+      const dimUnit = isMetricOnly ? "cm" : "in";
+      const dimStep = isMetricOnly ? "5" : "2";
+      const uToDisp = (u) =>
+        isMetricOnly ? Math.round(u * state.scaleM * 100) : Math.round((u * state.scaleM * 100) / 2.54);
+      const dispToU = (val) => {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) return 1;
+        return Math.max(1, Math.round(isMetricOnly ? num / (state.scaleM * 100) : (num * 2.54) / (state.scaleM * 100)));
+      };
+
+      title.textContent = `Edit ${isHoriz ? "Horizontal" : "Vertical"} Wall`;
+      body.innerHTML = `
+        <div class="field">
+          <label>Length: <strong id="inspWallLenVal">${formatLength(curLen, state.scaleM, state.unitMode)}</strong></label>
+          <div class="row" style="align-items:center;gap:6px;">
+            <input type="range" id="inspWallLen" min="1" max="${Math.max(120, curLen + 40)}" step="1" value="${curLen}" style="flex:1;" />
+            <input type="number" id="inspWallLenNum" min="1" step="${dimStep}" value="${uToDisp(curLen)}" style="width:64px;" />
+            <span class="hint" style="margin:0;min-width:18px;">${dimUnit}</span>
+          </div>
+        </div>
+        <div class="field">
+          <label>Thickness: <strong id="inspWallThkVal">${formatLength(curThk, state.scaleM, state.unitMode)}</strong></label>
+          <div class="row" style="align-items:center;gap:6px;">
+            <input type="range" id="inspWallThk" min="1" max="12" step="1" value="${curThk}" style="flex:1;" />
+            <input type="number" id="inspWallThkNum" min="1" step="${dimStep}" value="${uToDisp(curThk)}" style="width:64px;" />
+            <span class="hint" style="margin:0;min-width:18px;">${dimUnit}</span>
+          </div>
+        </div>
+        <div class="field">
+          <label>Move Wall (5 cm step)</label>
+          <div class="row" style="gap:4px;">
+            <button class="btn small" id="inspWallLeft">←</button>
+            <button class="btn small" id="inspWallRight">→</button>
+            <button class="btn small" id="inspWallUp">↑</button>
+            <button class="btn small" id="inspWallDown">↓</button>
+            <button class="btn small danger-outline" id="inspWallDel" style="margin-left:auto;">Delete Wall</button>
+          </div>
+        </div>
+      `;
+      const updateLen = (newLen) => {
+        const len = Math.max(1, Math.round(newLen));
+        if (isHoriz) applyWallSegmentEdit(w, w.x0, w.y0, w.x0 + len - 1, w.y1);
+        else applyWallSegmentEdit(w, w.x0, w.y0, w.x1, w.y0 + len - 1);
+      };
+      const updateThk = (newThk) => {
+        const thk = Math.max(1, Math.round(newThk));
+        if (isHoriz) applyWallSegmentEdit(w, w.x0, w.y0, w.x1, w.y0 + thk - 1);
+        else applyWallSegmentEdit(w, w.x0, w.y0, w.x0 + thk - 1, w.y1);
+      };
+      $("inspWallLen").addEventListener("change", (e) => updateLen(Number(e.target.value)));
+      $("inspWallLenNum").addEventListener("change", (e) => updateLen(dispToU(e.target.value)));
+      $("inspWallThk").addEventListener("change", (e) => updateThk(Number(e.target.value)));
+      $("inspWallThkNum").addEventListener("change", (e) => updateThk(dispToU(e.target.value)));
+      $("inspWallLeft").addEventListener("click", () => applyWallSegmentEdit(w, w.x0 - 1, w.y0, w.x1 - 1, w.y1));
+      $("inspWallRight").addEventListener("click", () => applyWallSegmentEdit(w, w.x0 + 1, w.y0, w.x1 + 1, w.y1));
+      $("inspWallUp").addEventListener("click", () => applyWallSegmentEdit(w, w.x0, w.y0 - 1, w.x1, w.y1 - 1));
+      $("inspWallDown").addEventListener("click", () => applyWallSegmentEdit(w, w.x0, w.y0 + 1, w.x1, w.y1 + 1));
+      $("inspWallDel").addEventListener("click", () => applyWallSegmentEdit(w, w.x0, w.y0, w.x1, w.y1, true));
+      return;
     }
 
   if (state.selected.type === "dim") {
@@ -2653,6 +2828,12 @@ function setupViewportEvents() {
       if (dimEl) {
         const id = dimEl.dataset.id;
         state.selected = { type: "dim", id };
+        renderAll();
+        return;
+      }
+      const wallSeg = detectWallSegmentAt(Math.floor(pt.x), Math.floor(pt.y));
+      if (wallSeg) {
+        state.selected = wallSeg;
         renderAll();
         return;
       }
