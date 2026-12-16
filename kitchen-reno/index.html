@@ -40,6 +40,7 @@
       <button class="btn" id="btnSaveAs" title="Save As new version">Save As</button>
       <button class="btn tool-search-trigger" id="btnToolSearch" type="button" title="Search all tools, cabinets, appliances &amp; actions (Ctrl+K or /)">🔍 <span class="hide-xs">Search</span> <kbd class="hide-mobile">Ctrl+K</kbd></button>
       <button class="btn accent-3d" id="btnView3D" title="Live 3D Farmhouse View (synced with 2D edits)">3D View</button>
+      <button class="btn small" id="btnShortcuts" type="button" title="Keyboard shortcuts (?)">?</button>
     </div>
 
     <button class="btn mobile-menu-btn" id="btnMobileMenu" type="button" aria-expanded="false">☰</button>
@@ -48,6 +49,9 @@
       <div class="toolbar-group">
         <label class="toggle-chip"><input type="checkbox" id="chkGrid" checked /><span>Grid (1m)</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkGhost" /><span>Original Walls</span></label>
+        <label class="toggle-chip" id="ghostOpacityWrap" style="display:none;gap:4px;" title="Original walls overlay opacity">
+          <input type="range" id="ghostOpacity" min="15" max="100" step="5" value="75" style="width:54px;" />
+        </label>
         <label class="toggle-chip"><input type="checkbox" id="chkShowAreas" checked /><span>Room Areas</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkWallDims" checked /><span>Wall Dims</span></label>
         <label class="toggle-chip"><input type="checkbox" id="chkFixtureDims" checked /><span>Item Dims</span></label>
@@ -306,8 +310,45 @@
   </div>
 </div>
 
+<!-- Keyboard Shortcuts Modal -->
+<div class="modal-backdrop" id="shortcutsModal">
+  <div class="modal" style="max-width:460px;">
+    <div class="modal-head">
+      <h3>Keyboard Shortcuts</h3>
+      <button class="btn small" id="btnCloseShortcutsModal">✕</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:12.5px;margin:8px 0 12px;">
+      <div><kbd>V</kbd> Select / Edit</div>
+      <div><kbd>W</kbd> Draw Wall</div>
+      <div><kbd>X</kbd> Demolish</div>
+      <div><kbd>E</kbd> Enlarge Wall</div>
+      <div><kbd>D</kbd> Door / Window</div>
+      <div><kbd>A</kbd> Appliances / Cabinets</div>
+      <div><kbd>N</kbd> AI Notes / Zones</div>
+      <div><kbd>M</kbd> Measure</div>
+      <div><kbd>B</kbd> Room Fill</div>
+      <div><kbd>L</kbd> Room Label</div>
+      <div><kbd>H</kbd> / <kbd>Space</kbd> Pan</div>
+      <div><kbd>Ctrl+K</kbd> / <kbd>/</kbd> Quick Search</div>
+      <div><kbd>R</kbd> Rotate 90°</div>
+      <div><kbd>F</kbd> Flip Door Swing</div>
+      <div><kbd>↑ ↓ ← →</kbd> Nudge Selected</div>
+      <div><kbd>Shift+Arrows</kbd> Fine Nudge (~0.5")</div>
+      <div><kbd>Shift+Click</kbd> Multi-Select Items</div>
+      <div><kbd>Ctrl+C / V / D</kbd> Copy / Paste / Dup</div>
+      <div><kbd>Del / Backspace</kbd> Delete Selected</div>
+      <div><kbd>Ctrl+Z / Y</kbd> Undo / Redo</div>
+      <div><kbd>Ctrl+S</kbd> Save</div>
+      <div><kbd>Shift</kbd> (drag) Free Snap</div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" id="btnDoneShortcutsModal">Got it</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script type="module" src="./app.js?v=37"></script>
+<script type="module" src="./app.js?v=38"></script>
 </body>
 </html>
