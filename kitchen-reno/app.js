@@ -1,13 +1,13 @@
 import { traceGridLayerPath, formatLength, formatArea } from "./svg_tracer.js";
 import { OPENING_CATALOG, snapOpeningToWall, renderOpeningInnerMarkup } from "./openings_svg.js";
 import { renderWallDimsMarkup } from "./wall_dims.js";
-import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=15";
+import { FIXTURE_CATALOG, FIXTURE_SIZE_PRESETS, LAYOUT_PRESETS, getFixtureZOrder, renderFixtureInnerMarkup } from "./fixtures_svg.js?v=16";
 import {
   ANNOTATION_TAGS,
   evaluateLayout,
   renderAnnotationsMarkup,
   buildAgentFeedbackPacket,
-} from "./annotations_and_eval.js?v=15";
+} from "./annotations_and_eval.js?v=16";
 import { init3DViewer, open3DView, sync3DIfOpen } from "./viewer3d.js?v=11";
 import {
   initStorage,
@@ -677,6 +677,7 @@ function renderFixtures() {
       scaleM: state.scaleM,
       hasIssue: badSet.has(fx.id),
       showDims: state.showFixtureDims,
+      zoom: state.zoom,
     });
     html += `<g class="svg-fixture" data-id="${escapeXml(fx.id)}" transform="translate(${fx.x.toFixed(2)},${fx.y.toFixed(2)}) rotate(${fx.angle || 0})" pointer-events="all">${inner}</g>`;
   }
@@ -1947,6 +1948,7 @@ function updateStageTransform() {
   const vh = h / state.zoom;
   svg.setAttribute("viewBox", `${vx.toFixed(3)} ${vy.toFixed(3)} ${vw.toFixed(3)} ${vh.toFixed(3)}`);
   $("zoomPct").textContent = `${Math.round(state.zoom * 100)}%`;
+  if (state.selected?.type === "fixture") renderFixtures();
 }
 
 function fitBoxToViewport(bx, by, bw, bh, pad = 28) {
@@ -2282,11 +2284,100 @@ function renderMagneticGuidesMarkup(guides) {
     .map((g) => {
       const color = g.kind === "wall" ? "#B45309" : "#0F766E";
       if (g.axis === "x") {
-        return `<line x1="${g.pos.toFixed(2)}" y1="${g.a.toFixed(2)}" x2="${g.pos.toFixed(2)}" y2="${g.b.toFixed(2)}" stroke="${color}" stroke-width="0.65" stroke-dasharray="2.2,1.2"/>`;
+        return `<line x1="${g.pos.toFixed(2)}" y1="${g.a.toFixed(2)}" x2="${g.pos.toFixed(2)}" y2="${g.b.toFixed(2)}" stroke="${color}" stroke-width="1.3" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`;
       }
-      return `<line x1="${g.a.toFixed(2)}" y1="${g.pos.toFixed(2)}" x2="${g.b.toFixed(2)}" y2="${g.pos.toFixed(2)}" stroke="${color}" stroke-width="0.65" stroke-dasharray="2.2,1.2"/>`;
+      return `<line x1="${g.a.toFixed(2)}" y1="${g.pos.toFixed(2)}" x2="${g.b.toFixed(2)}" y2="${g.pos.toFixed(2)}" stroke="${color}" stroke-width="1.3" vector-effect="non-scaling-stroke" stroke-dasharray="5,3"/>`;
     })
     .join("");
+}
+
+function renderWallDistancesMarkup(fx) {
+  if (!fx || !state.grid) return "";
+  const def = FIXTURE_CATALOG[fx.kind] || FIXTURE_CATALOG.cabinet;
+  const w = fx.w || def.w;
+  const h = fx.h || def.h;
+  const rad = ((fx.angle || 0) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  const halfW = (w * c + h * s) / 2;
+  const halfH = (w * s + h * c) / 2;
+  const x0 = fx.x - halfW;
+  const x1 = fx.x + halfW;
+  const y0 = fx.y - halfH;
+  const y1 = fx.y + halfH;
+  const cx = fx.x;
+  const cy = fx.y;
+
+  const isWall = (gx, gy) => {
+    if (gx < 0 || gy < 0 || gx >= state.width || gy >= state.height) return false;
+    return state.grid[gy * state.width + gx] === WALL_CODE;
+  };
+
+  // Cast 4 rays from fixture edges to nearest walls
+  const cyi = Math.max(0, Math.min(state.height - 1, Math.round(cy)));
+  const cxi = Math.max(0, Math.min(state.width - 1, Math.round(cx)));
+
+  let leftWall = null;
+  for (let gx = Math.floor(x0) - 1; gx >= 0; gx--) {
+    if (isWall(gx, cyi)) {
+      leftWall = gx + 1;
+      break;
+    }
+  }
+  let rightWall = null;
+  for (let gx = Math.ceil(x1); gx < state.width; gx++) {
+    if (isWall(gx, cyi)) {
+      rightWall = gx;
+      break;
+    }
+  }
+  let topWall = null;
+  for (let gy = Math.floor(y0) - 1; gy >= 0; gy--) {
+    if (isWall(cxi, gy)) {
+      topWall = gy + 1;
+      break;
+    }
+  }
+  let bottomWall = null;
+  for (let gy = Math.ceil(y1); gy < state.height; gy++) {
+    if (isWall(cxi, gy)) {
+      bottomWall = gy;
+      break;
+    }
+  }
+
+  const z = Math.max(1, state.zoom || 2);
+  const fs = Math.max(1.3, Math.min(3.4, 9.5 / z));
+  const tick = Math.max(0.6, Math.min(2.0, 4.5 / z));
+  const parts = [];
+
+  const drawDim = (ax, ay, bx, by, dist) => {
+    if (dist < 0.2) return;
+    const lbl = formatLength(dist, state.scaleM, state.unitMode);
+    const mx = (ax + bx) / 2;
+    const my = (ay + by) / 2;
+    const isHoriz = Math.abs(ay - by) < 0.01;
+    const padX = fs * 0.55;
+    const boxW = lbl.length * fs * 0.58 + padX * 2;
+    const boxH = fs * 1.45;
+    parts.push(
+      `<line x1="${ax.toFixed(2)}" y1="${ay.toFixed(2)}" x2="${bx.toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke" stroke-dasharray="4,2.5"/>`,
+      isHoriz
+        ? `<line x1="${ax.toFixed(2)}" y1="${(ay - tick).toFixed(2)}" x2="${ax.toFixed(2)}" y2="${(ay + tick).toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
+          `<line x1="${bx.toFixed(2)}" y1="${(by - tick).toFixed(2)}" x2="${bx.toFixed(2)}" y2="${(by + tick).toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`
+        : `<line x1="${(ax - tick).toFixed(2)}" y1="${ay.toFixed(2)}" x2="${(ax + tick).toFixed(2)}" y2="${ay.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` +
+          `<line x1="${(bx - tick).toFixed(2)}" y1="${by.toFixed(2)}" x2="${(bx + tick).toFixed(2)}" y2="${by.toFixed(2)}" stroke="#0284C7" stroke-width="1.2" vector-effect="non-scaling-stroke"/>`,
+      `<rect x="${(mx - boxW / 2).toFixed(2)}" y="${(my - boxH / 2).toFixed(2)}" width="${boxW.toFixed(2)}" height="${boxH.toFixed(2)}" rx="${(fs * 0.35).toFixed(2)}" fill="rgba(255,255,255,0.92)" stroke="#0284C7" stroke-width="1" vector-effect="non-scaling-stroke"/>`,
+      `<text x="${mx.toFixed(2)}" y="${(my + fs * 0.35).toFixed(2)}" text-anchor="middle" font-family="sans-serif" font-size="${fs.toFixed(2)}" font-weight="700" fill="#0369A1">${escapeXml(lbl)}</text>`
+    );
+  };
+
+  if (leftWall !== null) drawDim(leftWall, cy, x0, cy, x0 - leftWall);
+  if (rightWall !== null) drawDim(x1, cy, rightWall, cy, rightWall - x1);
+  if (topWall !== null) drawDim(cx, topWall, cx, y0, y0 - topWall);
+  if (bottomWall !== null) drawDim(cx, y1, cx, bottomWall, bottomWall - y1);
+
+  return parts.join("");
 }
 
 
@@ -2809,12 +2900,13 @@ function setupViewportEvents() {
       if (state.shiftHeld) {
         d.fx.x = rawX;
         d.fx.y = rawY;
-        $("previewLayer").innerHTML = "";
+        $("previewLayer").innerHTML = renderWallDistancesMarkup(d.fx);
       } else {
         const snapped = snapFixtureMagnetically(d.fx, rawX, rawY, d.fx.id);
         d.fx.x = snapped.x;
         d.fx.y = snapped.y;
-        $("previewLayer").innerHTML = renderMagneticGuidesMarkup(snapped.guides);
+        $("previewLayer").innerHTML =
+          renderMagneticGuidesMarkup(snapped.guides) + renderWallDistancesMarkup(d.fx);
       }
       renderFixtures();
       return;
@@ -2825,8 +2917,6 @@ function setupViewportEvents() {
       const snapRes = state.shiftHeld
         ? { x: pt.x, y: pt.y, snappedX: false, snappedY: false, guides: [] }
         : snapResizeCornerMagnetically(fx, pt.x, pt.y, anchorX, anchorY);
-
-      $("previewLayer").innerHTML = renderMagneticGuidesMarkup(snapRes.guides);
 
       const rad = ((fx.angle || 0) * Math.PI) / 180;
       const cos = Math.cos(rad);
@@ -2854,6 +2944,9 @@ function setupViewportEvents() {
       const halfLy = sy * (fx.h / 2);
       fx.x = anchorX + halfLx * cos - halfLy * sin;
       fx.y = anchorY + halfLx * sin + halfLy * cos;
+
+      $("previewLayer").innerHTML =
+        renderMagneticGuidesMarkup(snapRes.guides) + renderWallDistancesMarkup(fx);
 
       if ($("inspFxWVal")) $("inspFxWVal").textContent = formatLength(fx.w, state.scaleM, state.unitMode);
       if ($("inspFxHVal")) $("inspFxHVal").textContent = formatLength(fx.h, state.scaleM, state.unitMode);
